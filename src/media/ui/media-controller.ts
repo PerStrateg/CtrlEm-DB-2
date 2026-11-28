@@ -11,7 +11,7 @@ import { MediaRecipientsPopover } from './media-recipients-popover';
 import { MediaSavePopover } from './media-save-popover';
 import { mediaActions } from '../domain/media-resource';
 import type { MediaRecipient } from '../domain/media-settings';
-import { mediaActionBlockedReason } from '../domain/media-recipient-policy';
+import { mediaActionBlockedReason, videoOverlaySendRecipients } from '../domain/media-recipient-policy';
 import { mediaSendIdentity, mediaSendFeedbackMs, type MediaSendFeedback } from '../domain/media-send-feedback';
 
 interface MountedMedia {
@@ -167,13 +167,14 @@ export class MediaController {
       this.toast(blocked, true);
       return;
     }
-    const key = mediaSendIdentity(resource, action, targets);
+    const sendTargets = action === 'video-overlay' ? videoOverlaySendRecipients(targets) : targets;
+    const key = mediaSendIdentity(resource, action, sendTargets);
     if (this.feedback.get(key)?.value.status === 'sending') return;
     this.setFeedback(key, { status: 'sending', message: 'Sending…' });
     try {
       await this.preferences.flush();
       if (this.disposed) return;
-      const result = await this.sender.send(intent, targets);
+      const result = await this.sender.send(intent, sendTargets);
       const message = result.failed ? `Sent ${result.sent}, failed ${result.failed}` : `Sent to ${result.sent}`;
       this.setFeedback(key, { status: result.failed ? 'failed' : 'sent', message });
       this.toast(message, result.failed > 0);
@@ -197,7 +198,8 @@ export class MediaController {
   private reflectBarFeedback(bar: MediaActionBar, resource: MediaResource): void {
     const recipients = this.preferences.current?.selectedRecipients ?? [];
     for (const action of mediaActions(resource.kind)) {
-      bar.setFeedback(action, this.feedback.get(mediaSendIdentity(resource, action, recipients))?.value);
+      const identityRecipients = action === 'video-overlay' ? videoOverlaySendRecipients(recipients) : recipients;
+      bar.setFeedback(action, this.feedback.get(mediaSendIdentity(resource, action, identityRecipients))?.value);
     }
   }
 

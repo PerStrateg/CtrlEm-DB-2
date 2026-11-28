@@ -8,6 +8,19 @@ const recipientApiLimits = { timeoutMs: 15_000, searchResults: 10 } as const;
 const groupSchema = z.object({
   id: z.string().min(1), name: z.string().min(1), isMember: z.boolean().optional(), isOwner: z.boolean().optional(),
 }).loose();
+
+/** From /api/groups list when present; omitted → allow overlay for that group. */
+function groupVideoOverlayFlag(group: z.infer<typeof groupSchema> & Record<string, unknown>): boolean | undefined {
+  const candidates: unknown[] = [group.videoOverlayEnabled, group.video_overlay_enabled, group.allowVideoOverlay, group.allow_video_overlay];
+  for (const value of candidates) {
+    if (typeof value === 'boolean') return value;
+  }
+  const commands = group.commands;
+  if (Array.isArray(commands) && commands.every((item): item is string => typeof item === 'string') && commands.includes('videoOverlay')) {
+    return true;
+  }
+  return undefined;
+}
 const groupsPageSchema = z.object({
   groups: z.array(groupSchema),
   pagination: z.object({ page: z.number().int().positive(), totalPages: z.number().int().nonnegative() }).loose().optional(),
@@ -88,7 +101,16 @@ export class CtrlemRecipientDirectoryAdapter implements RecipientDirectoryPort {
       const recipients = pages.flatMap(page => page.groups)
         .filter(group => group.isMember === undefined && group.isOwner === undefined
           ? true : Boolean(group.isMember || group.isOwner))
-        .map(group => ({ receiver: `group:${group.id}`, kind: 'group' as const, label: group.name }));
+        .map(group => {
+          const raw = group as z.infer<typeof groupSchema> & Record<string, unknown>;
+          const overlay = groupVideoOverlayFlag(raw);
+          return {
+            receiver: `group:${group.id}`,
+            kind: 'group' as const,
+            label: group.name,
+            ...(overlay === undefined ? {} : { videoOverlayEnabled: overlay }),
+          };
+        });
       this.report({ event: 'success', source: 'groups', count: recipients.length });
       return recipients;
     } catch (error) {

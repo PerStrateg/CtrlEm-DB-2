@@ -1,4 +1,4 @@
-import { filesPolicy } from '../model/files';
+import { canReuseHostedUrl, defaultLocalUploadHost, filesPolicy, isLocalUploadHostId } from '../model/files';
 import type { FilePart, FileProgress, FilesGallery, FilesSnapshot, FilesProgressSnapshot } from '../model/files';
 import { FilesRepository } from '../storage/files-store';
 import { WriteQueue } from '../storage/library-store';
@@ -16,14 +16,13 @@ export interface FilesSource {
 interface Job { id: string; part: FilePart; generation: string; abort: AbortController }
 
 export class FilesService implements FilesSource {
-  readonly repository = new FilesRepository();
   readonly writes = new WriteQueue();
   readonly processor = new ProcessorHost();
   private readonly jobs = new Map<string, Job>();
   private readonly progress = new Map<string, { token: string; value: FileProgress }>();
   private progressRevision = Date.now();
   constructor(private readonly changed: () => void, private readonly progressChanged: (snapshot: FilesProgressSnapshot) => void,
-    private readonly host: HostedImageUpload) {}
+    private readonly host: HostedImageUpload, readonly repository = new FilesRepository()) {}
   progressSnapshot(): FilesProgressSnapshot { return { revision: this.progressRevision, items: [...this.progress.values()].map(({ value }) => value) }; }
   processProgress(token: string, progress: Omit<FileProgress, 'id' | 'stage'>): void {
     const job = this.jobs.get(token);
@@ -103,7 +102,8 @@ export class FilesService implements FilesSource {
     const startedAt = performance.now();
     const state = await this.repository.read(), item = state.items.find(item => item.id === id);
     if (!item) throw new Error('File no longer available.');
-    if (item.hostedUrl) return item.hostedUrl;
+    const hostId = isLocalUploadHostId(state.host) ? state.host : defaultLocalUploadHost;
+    if (canReuseHostedUrl(item, hostId)) return item.hostedUrl!;
     const filename = item.name, token = crypto.randomUUID();
     reportTabDiagnostic(tabId, 'files.prepare', { outcome: 'start', stage: 'upload', filename });
     this.setProgress(id, token, { id, stage: 'uploading' });
@@ -117,7 +117,7 @@ export class FilesService implements FilesSource {
       await this.writes.run(() => this.repository.update(current => {
         if (current.generation !== state.generation) return;
         const file = current.items.find(file => file.id === id);
-        if (file) file.hostedUrl = url;
+        if (file) { file.hostedUrl = url; file.hostedHost = hostId; file.hostedAt = Date.now(); }
       }));
       this.changed(); return url;
     } catch (error) {
@@ -126,7 +126,7 @@ export class FilesService implements FilesSource {
       throw error;
     } finally { this.setProgress(id, token); }
   }
-  async preferences(change: Partial<Pick<FilesSnapshot, 'previews' | 'interval' | 'selected'>>): Promise<FilesSnapshot> {
+  async preferences(change: Partial<Pick<FilesSnapshot, 'previews' | 'interval' | 'selected' | 'host'>>): Promise<FilesSnapshot> {
     const state = await this.writes.run(() => this.repository.update(state => {
       const { selected, ...preferences } = change;
       Object.assign(state, preferences);

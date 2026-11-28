@@ -1,4 +1,4 @@
-import { initialFiles } from '../model/files';
+import { initialFiles, isLocalUploadHostId, normalizeFilesSnapshot } from '../model/files';
 import type { FilesSnapshot, FilePart, LocalImage } from '../model/files';
 
 const result = <T>(r: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
@@ -28,7 +28,12 @@ export class FilesRepository {
     return this.transaction('readwrite', async tx => {
       const store = tx.objectStore('state');
       const saved = await result<FilesSnapshot | undefined>(store.get('collection'));
-      if (saved) return saved;
+      if (saved) {
+        const missing = !isLocalUploadHostId(saved.host);
+        const state = normalizeFilesSnapshot(saved);
+        if (missing) store.put(state, 'collection');
+        return state;
+      }
       const state = initialFiles(); store.put(state, 'collection'); return state;
     });
   }
@@ -37,13 +42,14 @@ export class FilesRepository {
   }
   async update(change: (state: FilesSnapshot) => void): Promise<FilesSnapshot> {
     return this.transaction('readwrite', async tx => {
-      const store = tx.objectStore('state'); const state: FilesSnapshot = await result(store.get('collection')) ?? initialFiles();
-      change(state); store.put(state, 'collection'); return state;
+      const store = tx.objectStore('state');
+      const state = normalizeFilesSnapshot(await result(store.get('collection')) ?? initialFiles());
+      change(state); store.put(normalizeFilesSnapshot(state), 'collection'); return state;
     });
   }
   put(generation: string, id: string, part: FilePart, blob: Blob, meta?: Omit<LocalImage, 'id' | 'order'>): Promise<void> {
     return this.transaction('readwrite', async tx => {
-      const store = tx.objectStore('state'); const state: FilesSnapshot = await result(store.get('collection'));
+      const store = tx.objectStore('state'); const state = normalizeFilesSnapshot(await result(store.get('collection')));
       if (state.generation !== generation) throw new Error('The collection was cleared.');
       if (part === 'original') {
         if (state.items.some(item => item.id === id)) return;
@@ -60,7 +66,7 @@ export class FilesRepository {
   remove(id: string): Promise<FilesSnapshot> {
     return this.transaction('readwrite', async tx => {
       const store = tx.objectStore('state');
-      const state: FilesSnapshot = await result(store.get('collection')) ?? initialFiles();
+      const state = normalizeFilesSnapshot(await result(store.get('collection')) ?? initialFiles());
       const index = state.items.findIndex(item => item.id === id);
       if (index < 0) return state;
       state.items.splice(index, 1);

@@ -1,5 +1,5 @@
-import { filesPolicy } from '../model/files';
-import type { FileProgress, LocalImage } from '../model/files';
+import { canReuseHostedUrl, defaultLocalUploadHost, filesPolicy } from '../model/files';
+import type { FileProgress, LocalImage, LocalUploadHostId } from '../model/files';
 import { FilesClient } from '../files/files-client';
 
 interface Card {
@@ -18,6 +18,7 @@ export class FilesGrid {
   private items: LocalImage[] = [];
   private selected?: string;
   private previews = true;
+  private host: LocalUploadHostId = defaultLocalUploadHost;
   private active = false;
   private readonly cards = new Map<string, Card>();
   private progress = new Map<string, FileProgress>();
@@ -43,7 +44,8 @@ export class FilesGrid {
       this.draw(); this.cards.get(this.items[next]!.id)?.element.focus({ preventScroll: true });
     });
   }
-  render(items: LocalImage[], selected: string | undefined, previews: boolean, active: boolean): void {
+  render(items: LocalImage[], selected: string | undefined, previews: boolean, active: boolean,
+    host: LocalUploadHostId = defaultLocalUploadHost): void {
     const selectionChanged = selected !== this.selected;
     const changed = items.length !== this.items.length || items.some((item, i) => item.id !== this.items[i]?.id);
     const activeElement = this.doc.activeElement;
@@ -59,7 +61,7 @@ export class FilesGrid {
         card.index = index;
       }
     }
-    this.items = items; this.selected = selected; this.previews = previews; this.active = active; this.draw();
+    this.items = items; this.selected = selected; this.previews = previews; this.host = host; this.active = active; this.draw();
     if (active && selectionChanged && selected) {
       const index = items.findIndex(item => item.id === selected);
       if (index >= 0) {
@@ -183,8 +185,9 @@ export class FilesGrid {
       card.wrapper.querySelector<HTMLButtonElement>('.ctrlem-db-files-remove')!
         .setAttribute('aria-label', `Remove image ${i + 1} from Local Upload`);
       card.element.setAttribute('aria-pressed', String(item.id === this.selected));
-      card.element.dataset.uploaded = String(Boolean(item.hostedUrl));
-      card.element.setAttribute('aria-description', item.hostedUrl ? 'Uploaded to host' : 'Not uploaded to host');
+      const uploaded = canReuseHostedUrl(item, this.host);
+      card.element.dataset.uploaded = String(uploaded);
+      card.element.setAttribute('aria-description', uploaded ? 'Uploaded to host' : 'Not uploaded to host');
       card.element.classList.toggle('ctrlem-db-files-no-preview', !this.previews);
       this.renderProgress(card, item, i);
     }

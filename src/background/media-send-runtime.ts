@@ -4,6 +4,7 @@ import { mediaCommandByAction } from '../media/domain/media-command';
 import { commands } from '../model/commands';
 import type { MediaSettingsRepository } from '../storage/media-settings-store';
 import { mediaEnabledOn, type MediaRecipient, type MediaSettings } from '../media/domain/media-settings';
+import { videoOverlaySendRecipients } from '../media/domain/media-recipient-policy';
 import type { SendCommand } from '../model/send-command';
 import type { MediaDeliveryService } from '../media/media-delivery-service';
 
@@ -33,7 +34,12 @@ export function registerMediaSend(scheduler: AutoSendService, settings: MediaSet
     const key = mediaCommandByAction[parsed.data.action];
     void settings.read().then(async configuration => {
       if (!mediaEnabledOn(configuration, source.href)) throw new Error('CtrlEm is off for this site.');
-      return delivery.send(parsed.data.resource, url => enqueueMediaRecipients(scheduler, configuration, parsed.data.recipients,
+      let recipients: MediaRecipient[] = parsed.data.recipients;
+      if (parsed.data.action === 'video-overlay') {
+        recipients = videoOverlaySendRecipients(recipients);
+        if (!recipients.length) throw new Error('Video overlay has no eligible recipients (check group settings or add a person).');
+      }
+      return delivery.send(parsed.data.resource, url => enqueueMediaRecipients(scheduler, configuration, recipients,
         { key, label: commands[key].label, fields: [{ id: commands[key].fieldId, value: url }] }, source.href));
     }).then(result => respond({ ok: true, value: result }), error => respond({ ok: false,
       error: error instanceof Error ? error.message : 'Couldn’t send to CtrlEm.' }));

@@ -39,6 +39,7 @@ export class FilesController {
       remove: id => { void this.remove(id); },
       select: id => { void this.select(id); }, previews: value => { void this.preference({ previews: value }); },
       interval: value => { void this.preference({ interval: value }); },
+      host: value => { void this.preference({ host: value }); },
       send: () => { void this.send(); }, auto: () => { void this.toggleAuto(); },
     });
   }
@@ -108,7 +109,7 @@ export class FilesController {
   private async refresh(): Promise<void> {
     try { this.state = await readFiles(); this.render(); } catch (error) { this.error(error); }
   }
-  private async preference(change: Partial<Pick<FilesSnapshot, 'previews' | 'interval' | 'selected'>>): Promise<void> {
+  private async preference(change: Partial<Pick<FilesSnapshot, 'previews' | 'interval' | 'selected' | 'host'>>): Promise<void> {
     try { this.state = await filesRequestValue({ type: 'files:preferences', ...change }); this.render(); } catch (error) { this.error(error); }
   }
   private async select(id: string): Promise<void> {

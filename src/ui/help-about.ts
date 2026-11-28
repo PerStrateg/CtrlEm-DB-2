@@ -34,8 +34,8 @@ export function createHelpAbout(document: Document, version: string): HTMLElemen
       'If uploads need permission, choose Enable Catbox access beside the uploader, then Allow Catbox uploads on the page that opens. Return to CtrlEm when done.',
     ]],
     ['Local Upload', [
-      'LU opens local images. Drag images or folders into the orange area, or use Add files / Add folder. Choose an image, then use Send (single). A sends the images in order. JPG, PNG, GIF, WebP, BMP, AVIF and TIFF are supported; large images are resized when needed.',
-      'Clear all removes the local list and cancels its queued tasks. Hosted copies stay on the upload service until they expire; delete them there if you need to.',
+      'LU opens local images. Drag images or folders into the orange area, or use Add files / Add folder. Choose an image host, then Send (single). A sends the images in order. JPG, PNG, GIF, WebP, BMP, AVIF and TIFF are supported; large images are resized when needed.',
+      'Clear all removes the local list and cancels its queued tasks. Hosted copies stay on the selected host until they expire; delete them there if you need to. Changing host re-uploads on the next send.',
     ]],
     ['RedGifs', [
       'RG opens the video browser inside Results. Choose a video and use its send action to add it to the queue.',

@@ -1,16 +1,24 @@
 import type { HostedImageUpload } from '../uploads/ports/hosted-image-upload-port';
 import { filesPort, filesRequest, filesTransfer } from '../shared/files-protocol';
-import { filesPolicy } from '../model/files';
+import { defaultLocalUploadHost, filesPolicy, isLocalUploadHostId } from '../model/files';
 import type { FilePart } from '../model/files';
 import { authorizedTab } from './library-service';
 import { FilesService } from './files-service';
+import { FilesRepository } from '../storage/files-store';
+import { localUploadAdapters, LocalUploadHostRouter } from '../uploads/adapters/local-upload-host-router';
 
-export function createFilesService(host: HostedImageUpload): FilesService {
+export function createFilesService(host?: HostedImageUpload): FilesService {
   const publish = (message: unknown) => {
     void chrome.tabs.query({ url: ['https://ctrlem.com/u/*', 'https://ctrlem.com/groups/*'] }).then(tabs => Promise.all(tabs.map(tab =>
       tab.id === undefined ? undefined : chrome.tabs.sendMessage(tab.id, message, { frameId: 0 }).catch(() => {}))));
   };
-  return new FilesService(() => publish({ type: 'files:changed' }), snapshot => publish({ type: 'files:progress', ...snapshot }), host);
+  const repository = new FilesRepository();
+  const chosen = host ?? new LocalUploadHostRouter(localUploadAdapters(), async () => {
+    const state = await repository.read();
+    return isLocalUploadHostId(state.host) ? state.host : defaultLocalUploadHost;
+  });
+  return new FilesService(() => publish({ type: 'files:changed' }), snapshot => publish({ type: 'files:progress', ...snapshot }),
+    chosen, repository);
 }
 
 export function registerFiles(service: FilesService, clearQueue: () => Promise<void>, removeFile: (id: string) => Promise<void>): void {
