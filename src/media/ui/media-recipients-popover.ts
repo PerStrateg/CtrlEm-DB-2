@@ -4,10 +4,11 @@ import { createInfoButton } from '../../ui/info-tip';
 import { describeRecipientsError, logRecipients, logRecipientsHint } from '../recipients-debug';
 
 const searchDelayMs = 250;
+type RecipientTab = 'recent' | MediaRecipient['kind'];
 
 /** Recipients only: chips with immediate removal, and a collapsed directory that costs no request until opened. */
 export class MediaRecipientsPopover {
-  private kind: MediaRecipient['kind'] = 'group';
+  private tab: RecipientTab = 'recent';
   private query = '';
   private searchTimer?: number;
   private sequence = 0;
@@ -23,8 +24,8 @@ export class MediaRecipientsPopover {
     panel.insertAdjacentHTML('beforeend', `<div class="ctrlem-popover-chips" data-chips></div>
       <button data-disclosure type="button" class="ctrlem-disclosure" aria-expanded="false" aria-controls="ctrlem-recipient-directory">Add recipients</button>
       <div id="ctrlem-recipient-directory" data-add hidden>
-        <nav><button data-kind="group" class="active" type="button">Groups</button><button data-kind="user" type="button">People</button></nav>
-        <input data-search type="search" placeholder="Search" autocomplete="off" aria-label="Search recipients">
+        <nav><button data-kind="recent" class="active" type="button">Recent</button><button data-kind="group" type="button">Groups</button><button data-kind="user" type="button">People</button></nav>
+        <input data-search type="search" placeholder="Search" autocomplete="off" aria-label="Search recipients" hidden>
         <div class="ctrlem-popover-list" data-list></div>
       </div>
       <p class="ctrlem-popover-status" data-status role="status"></p>`);
@@ -36,10 +37,13 @@ export class MediaRecipientsPopover {
       'Quick sends on all sites use these recipients. Video overlay goes to every selected person and to groups that allow it on CtrlEm; others are skipped.'));
     this.disclosure.addEventListener('click', () => this.toggleDirectory());
     this.add.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach(button => button.addEventListener('click', () => {
-      this.kind = button.dataset.kind as MediaRecipient['kind'];
-      this.add.querySelector<HTMLInputElement>('[data-search]')!.placeholder = this.kind === 'user' ? 'Name or code' : 'Search groups';
+      this.tab = button.dataset.kind as RecipientTab;
       this.add.querySelectorAll('[data-kind]').forEach(item => item.classList.toggle('active', item === button));
-      void this.search();
+      this.syncSearch();
+      this.sequence++;
+      this.document.defaultView!.clearTimeout(this.searchTimer);
+      if (this.tab === 'recent') this.renderRecent();
+      else void this.search();
     }));
     const search = this.add.querySelector<HTMLInputElement>('[data-search]')!;
     const scheduleSearch = () => {
@@ -60,6 +64,7 @@ export class MediaRecipientsPopover {
     else if (this.status.textContent === 'Recipients not loaded. Reload to retry.') this.status.textContent = '';
     this.renderChips();
     for (const [button, recipient] of this.rows) button.setAttribute('aria-pressed', String(this.isSelected(recipient)));
+    if (!this.add.hidden && this.tab === 'recent') this.renderRecent();
   }
 
   private toggleDirectory(): void {
@@ -68,11 +73,33 @@ export class MediaRecipientsPopover {
     this.disclosure.setAttribute('aria-expanded', String(open));
     this.document.defaultView!.clearTimeout(this.searchTimer);
     this.sequence++;
-    if (open) void this.search();
+    if (!open) return;
+    this.syncSearch();
+    if (this.tab === 'recent') this.renderRecent();
+    else void this.search();
+  }
+
+  private syncSearch(): void {
+    const search = this.add.querySelector<HTMLInputElement>('[data-search]')!;
+    search.hidden = this.tab === 'recent';
+    if (this.tab === 'user') search.placeholder = 'Name or code';
+    else if (this.tab === 'group') search.placeholder = 'Search groups';
+  }
+
+  private renderRecent(): void {
+    if (!this.panel.isConnected || this.add.hidden || this.tab !== 'recent') return;
+    const list = this.add.querySelector('[data-list]')!;
+    this.rows.clear();
+    const found = this.store.current?.recentRecipients ?? [];
+    if (!found.length) {
+      list.textContent = 'No recent recipients';
+      return;
+    }
+    list.replaceChildren(...found.map(recipient => this.row(recipient)));
   }
 
   private async search(): Promise<void> {
-    if (!this.panel.isConnected || this.add.hidden) return;
+    if (!this.panel.isConnected || this.add.hidden || this.tab === 'recent') return;
     const search = this.add.querySelector<HTMLInputElement>('[data-search]')!;
     this.query = search.value.trim();
     const list = this.add.querySelector('[data-list]')!;
@@ -80,14 +107,14 @@ export class MediaRecipientsPopover {
     this.rows.clear();
     list.textContent = 'Loading…';
     try {
-      const found = await this.recipients(this.kind, this.query);
+      const found = await this.recipients(this.tab, this.query);
       if (!this.panel.isConnected || sequence !== this.sequence) return;
       list.replaceChildren(...found.map(recipient => this.row(recipient)));
       if (!found.length) list.textContent = 'Nothing found';
     } catch (error) {
       if (sequence === this.sequence) {
         list.textContent = 'Couldn’t load recipients.';
-        logRecipients('popover-ui', { kind: this.kind, queryLength: this.query.length, queryPreview: this.query.slice(0, 40),
+        logRecipients('popover-ui', { kind: this.tab, queryLength: this.query.length, queryPreview: this.query.slice(0, 40),
           page: this.document.location.href, ...describeRecipientsError(error) });
         logRecipientsHint();
       }
@@ -140,4 +167,3 @@ export class MediaRecipientsPopover {
     this.chips.replaceChildren(...nodes);
   }
 }
-

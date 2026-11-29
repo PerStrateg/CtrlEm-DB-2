@@ -12,6 +12,7 @@ import { MediaSavePopover } from './media-save-popover';
 import { mediaActions } from '../domain/media-resource';
 import type { MediaRecipient } from '../domain/media-settings';
 import { mediaActionBlockedReason, videoOverlaySendRecipients } from '../domain/media-recipient-policy';
+import { touchRecentRecipients } from '../domain/media-composer';
 import { mediaSendIdentity, mediaSendFeedbackMs, type MediaSendFeedback } from '../domain/media-send-feedback';
 
 interface MountedMedia {
@@ -178,6 +179,15 @@ export class MediaController {
       const message = result.failed ? `Sent ${result.sent}, failed ${result.failed}` : `Sent to ${result.sent}`;
       this.setFeedback(key, { status: result.failed ? 'failed' : 'sent', message });
       this.toast(message, result.failed > 0);
+      if (result.sent > 0) {
+        const current = this.preferences.current;
+        if (current) {
+          void this.preferences.commit({ ...current,
+            recentRecipients: touchRecentRecipients(current.recentRecipients ?? [], sendTargets) })
+            .catch(() => undefined);
+        }
+        this.settingsPopover?.refresh();
+      }
     } catch (error) {
       this.setFeedback(key, { status: 'failed', message: 'Couldn’t send. Retry.' });
       this.toast(error instanceof Error ? error.message : 'Couldn’t send.', true);
