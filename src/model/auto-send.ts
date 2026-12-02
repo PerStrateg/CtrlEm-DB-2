@@ -6,6 +6,7 @@ export const autoCommandKeys = [...commandKeys, 'sendOrDelete'] as const;
 export type AutoCommandKey = typeof autoCommandKeys[number];
 export const autoSendModes = ['once', 'loop'] as const;
 export type AutoSendMode = typeof autoSendModes[number];
+export const defaultAutoSendMode: AutoSendMode = 'once';
 export const autoSendLimits = { defaultSeconds: 3, minSeconds: 3, maxSeconds: 3600, resultTimeoutMs: 15_000, probeTimeoutMs: 2_000, maxNotices: 100 };
 export const autoCommandLabel = (key: AutoCommandKey): string => key === 'sendOrDelete' ? 'Send or Delete' : commands[key].label;
 export const pauseReasons = {

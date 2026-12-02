@@ -1,5 +1,4 @@
 .ctrlem-db-send-row { display: grid; grid-template-columns: minmax(0, 1fr) 48px 36px 28px; align-items: center; gap: 8px; min-width: 0; }
-.ctrlem-db-send-row:has(.ctrlem-db-auto-mode) { grid-template-columns: minmax(0, 1fr) 48px auto 36px 28px; }
 .ctrlem-db-auto-control { display: contents; }
 .ctrlem-db-interval-status { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: .8rem; color: var(--text-secondary); }
 .ctrlem-db-interval-status[hidden] { display: none; }

@@ -4,6 +4,8 @@ import { MediaSettingsView } from '../media/ui/media-settings-view';
 import { mountInfoTips } from '../ui/info-tip';
 import type { Credentials, CredentialsRequest } from '../shared/credentials-protocol';
 import type { Reply } from '../shared/library-protocol';
+import { autoSendModeSchema } from '../shared/auto-send-protocol';
+import type { AutoSendMode } from '../model/auto-send';
 import '../ui/info-tip.css';
 import '../ui/common.css';
 import '../ui/media-settings.css';
@@ -20,9 +22,36 @@ const embedded = window.top !== window;
 const access = extensionMediaAccess(chrome.runtime);
 const uploads = document.createElement('section'); uploads.className = 'ctrlem-db-settings-block';
 const storage = document.createElement('div'); storage.className = 'ctrlem-db-settings-block';
+const autoSend = document.createElement('section'); autoSend.className = 'ctrlem-db-settings-block';
+autoSend.innerHTML = `<label>Auto-send mode <select disabled><option value="once">Once</option>
+  <option value="loop">Loop</option></select></label><p>Applies to new tasks.</p><p role="status" hidden></p>`;
+const modeSelect = autoSend.querySelector('select')!;
+const modeStatus = autoSend.querySelector<HTMLElement>('[role="status"]')!;
+let savedMode: AutoSendMode;
+void chrome.runtime.sendMessage({ type: 'auto:mode-get' }).then((reply: Reply<AutoSendMode>) => {
+  if (!reply.ok) throw new Error(reply.error);
+  savedMode = autoSendModeSchema.parse(reply.value);
+  modeSelect.value = savedMode;
+  modeSelect.disabled = false;
+}).catch(() => { modeStatus.textContent = 'Couldn’t load auto-send mode.'; modeStatus.hidden = false; });
+modeSelect.addEventListener('change', async () => {
+  modeSelect.disabled = true;
+  modeStatus.hidden = true;
+  try {
+    const reply: Reply<AutoSendMode> = await chrome.runtime.sendMessage({ type: 'auto:mode-save', mode: modeSelect.value });
+    if (!reply.ok) throw new Error(reply.error);
+    savedMode = autoSendModeSchema.parse(reply.value);
+  } catch {
+    modeStatus.textContent = 'Couldn’t save auto-send mode. Try again.';
+    modeStatus.hidden = false;
+  } finally {
+    modeSelect.value = savedMode;
+    modeSelect.disabled = false;
+  }
+});
 const media = new MediaSettingsView(document, new ExtensionMediaSettingsClient(), undefined,
   { access });
-root.append(media.element, uploads, storage); void media.load();
+root.append(media.element, autoSend, uploads, storage); void media.load();
 mountInfoTips(document);
 mountWebsiteAccess(document, access, root, embedded ? undefined : () => chrome.permissions.request(websiteAccess));
 mountImageCacheSettings(document, storage);

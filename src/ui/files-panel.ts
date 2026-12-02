@@ -2,8 +2,7 @@ import { ConfirmButton } from './confirm-button';
 import { defaultLocalUploadHost, filesAccept, isLocalUploadHostId, localUploadHostIds, localUploadHostOptionLabel, localUploadHosts } from '../model/files';
 import type { FilesSnapshot, LocalUploadHostId } from '../model/files';
 import { FilesGrid } from './files-grid';
-import type { AutoSendMode, AutoTask } from '../model/auto-send';
-import { autoSendModeSelect } from './auto-send';
+import type { AutoTask } from '../model/auto-send';
 import { droppedFiles, pickedFiles, type ImportFile } from '../files/import-files';
 import localUploadIllustration from '../../assets/illustrations/ctrlem-grey.svg';
 
@@ -24,7 +23,6 @@ export class FilesPanel {
   private readonly auto: HTMLButtonElement;
   private readonly previews: HTMLInputElement;
   private readonly interval: HTMLInputElement;
-  private readonly modeSelect: HTMLSelectElement;
   private readonly host: HTMLSelectElement;
   private readonly confirmation: ConfirmButton;
   private readonly importButtons: HTMLButtonElement[] = [];
@@ -64,7 +62,6 @@ export class FilesPanel {
     this.interval = doc.createElement('input'); this.interval.type = 'number'; this.interval.min = '3'; this.interval.max = '3600'; this.interval.step = '1';
     this.interval.setAttribute('aria-label', 'Local Upload interval in seconds');
     this.interval.addEventListener('change', () => { if (this.interval.reportValidity()) actions.interval(Number(this.interval.value)); });
-    this.modeSelect = autoSendModeSelect(doc);
     this.host = doc.createElement('select');
     this.host.id = 'ctrlem-db-files-host';
     for (const id of localUploadHostIds) {
@@ -84,7 +81,7 @@ export class FilesPanel {
     this.count = doc.createElement('span'); this.count.className = 'ctrlem-db-files-count';
     const seconds = doc.createElement('label'); seconds.append(this.interval, 'sec');
     bar.append(this.confirmation.element, this.count, button('Close', actions.close));
-    sendBar.append(this.send, seconds, this.modeSelect, this.auto, previewLabel);
+    sendBar.append(this.send, seconds, this.auto, previewLabel);
     hostBar.append(hostLabel);
     this.status = doc.createElement('p'); this.status.className = 'ctrlem-db-files-status'; this.status.setAttribute('role', 'status'); this.status.hidden = true;
     this.empty = doc.createElement('div'); this.empty.className = 'ctrlem-db-files-empty';
@@ -134,7 +131,6 @@ export class FilesPanel {
     });
     this.element.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); if (this.confirmation.armed) this.confirmation.cancel(true); else actions.close(); } });
   }
-  get autoMode(): AutoSendMode { return this.modeSelect.value === 'loop' ? 'loop' : 'once'; }
   message(value: string): void { this.status.textContent = value; this.status.hidden = !value; }
   private cancelDrop(): void { this.dropGeneration++; this.readingDrop = false; this.updateImportButtons(); }
   private updateImportButtons(): void { for (const button of this.importButtons) button.disabled = this.importing || this.readingDrop; }
@@ -148,10 +144,8 @@ export class FilesPanel {
     if (this.interval !== this.interval.ownerDocument.activeElement) this.interval.value = String(state.interval);
     const hostId = isLocalUploadHostId(state.host) ? state.host : defaultLocalUploadHost;
     if (this.host !== this.host.ownerDocument.activeElement) this.host.value = hostId;
-    this.host.title = `${localUploadHosts[hostId].hint}${localUploadHosts[hostId].recommended ? ' · Recommended default.' : ''}`;
+    this.host.title = localUploadHosts[hostId].hint;
     this.interval.disabled = Boolean(task);
-    this.modeSelect.disabled = Boolean(task);
-    if (task) this.modeSelect.value = task.mode;
     this.host.disabled = Boolean(task);
     this.auto.title = task ? 'Stop auto-send' : 'Start auto-send';
     this.auto.setAttribute('aria-label', this.auto.title); this.auto.setAttribute('aria-pressed', String(Boolean(task)));

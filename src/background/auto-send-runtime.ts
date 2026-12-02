@@ -1,8 +1,9 @@
 import { AutoSendError, AutoSendService } from './auto-send-service';
 import { AutoSendRepository } from '../storage/auto-send-store';
 import { LibraryRepository } from '../storage/library-store';
-import { autoSendLimits } from '../model/auto-send';
-import { autoRequestSchema } from '../shared/auto-send-protocol';
+import { autoSendLimits, defaultAutoSendMode } from '../model/auto-send';
+import { autoModeRequestSchema, autoRequestSchema, autoSendModeSchema } from '../shared/auto-send-protocol';
+import { authorizedSettings } from '../shared/credentials-protocol';
 import type { AutoPageState, AutoSnapshot } from '../shared/auto-send-protocol';
 import { receiverFromUrl, receiverUrl } from '../model/send-command';
 import { authorizedTab } from './library-service';
@@ -12,7 +13,12 @@ import { CtrlemCommandApiAdapter, reportCommandApi } from '../commands/adapters/
 import { CtrlemUploadsAdapter } from '../uploads/adapters/ctrlem-uploads';
 
 const alarmName = 'ctrlem.auto-send.wake';
+const modeKey = 'ctrlem.auto-send.mode';
 const recipient = receiverFromUrl;
+async function readMode() {
+  const mode = (await chrome.storage.local.get(modeKey))[modeKey];
+  return autoSendModeSchema.safeParse(mode).data ?? defaultAutoSendMode;
+}
 
 export function registerAutoSend(queue: WriteQueue, files?: FilesSource): AutoSendService {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -65,9 +71,26 @@ export function registerAutoSend(queue: WriteQueue, files?: FilesSource): AutoSe
   })) });
   chrome.runtime.onMessage.addListener((input: unknown, sender, respond) => {
     if (!(input as { type?: string })?.type?.startsWith('auto:')) return false;
+    const setting = autoModeRequestSchema.safeParse(input);
+    if (setting.success) {
+      if (!authorizedSettings(sender, chrome.runtime.id, chrome.runtime.getURL('settings.html'))) {
+        respond({ ok: false, error: 'Request not allowed.' }); return false;
+      }
+      const request = setting.data;
+      const value = request.type === 'auto:mode-get' ? readMode()
+        : chrome.storage.local.set({ [modeKey]: request.mode }).then(() => request.mode);
+      void value.then(mode => respond({ ok: true, value: mode }),
+        () => respond({ ok: false, error: 'Couldn’t update auto-send settings.' }));
+      return true;
+    }
     const tabId = authorizedTab(sender, chrome.runtime.id), parsed = autoRequestSchema.safeParse(input);
     if (tabId === undefined || !parsed.success) { respond({ ok: false, error: 'Request not allowed.' }); return false; }
-    void scheduler.handle(tabId, recipient(sender.url!), parsed.data).then(
+    const request = parsed.data;
+    const receiver = recipient(sender.url!);
+    const operation = request.type === 'auto:start'
+      ? readMode().then(mode => scheduler.handle(tabId, receiver, { ...request, mode }))
+      : scheduler.handle(tabId, receiver, request);
+    void operation.then(
       value => respond({ ok: true, value }),
       error => respond({ ok: false, error: error instanceof AutoSendError ? error.message : 'Couldn’t update auto-send. Retry the connection.' }),
     );

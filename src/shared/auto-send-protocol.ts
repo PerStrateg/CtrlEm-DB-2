@@ -14,7 +14,7 @@ export const autoRequestSchema = z.discriminatedUnion('type', [
     source: z.literal('files').optional(),
     parameters: sendCommandSchema.optional(),
     categoryId: z.union([z.string().uuid(), z.literal('default')]).optional(), itemId: z.string().min(1).optional(),
-    intervalSeconds: z.number().int().min(autoSendLimits.minSeconds).max(autoSendLimits.maxSeconds), mode: z.enum(autoSendModes) }).strict(),
+    intervalSeconds: z.number().int().min(autoSendLimits.minSeconds).max(autoSendLimits.maxSeconds) }).strict(),
   z.object({ type: z.literal('auto:stop'), id: z.string().uuid() }).strict(),
   z.object({ type: z.literal('auto:seek'), taskId: z.string().uuid(),
     source: z.literal('files').optional(), categoryId: z.union([z.string().uuid(), z.literal('default')]).optional(), itemId: z.string().min(1) }).strict(),
@@ -27,6 +27,11 @@ export const autoRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('auto:dismiss'), id: z.string().uuid() }).strict(),
 ]);
 export type AutoRequest = z.infer<typeof autoRequestSchema>;
+export const autoSendModeSchema = z.enum(autoSendModes);
+export const autoModeRequestSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('auto:mode-get') }).strict(),
+  z.object({ type: z.literal('auto:mode-save'), mode: autoSendModeSchema }).strict(),
+]);
 export class AutoConnectionError extends Error {}
 export interface AutoPageState {
   receiver: string; commands: AutoCommandKey[]; galleries: Partial<Record<AutoCommandKey, Item[]>>;

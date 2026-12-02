@@ -5,6 +5,7 @@ import type { AutoExecution, AutoOutcome, AutoState, AutoTask, QueueEntry, Pause
 import { AutoSendRepository } from '../storage/auto-send-store';
 import { LibraryRepository, WriteQueue } from '../storage/library-store';
 import type { AutoPageState, AutoRequest, AutoSnapshot } from '../shared/auto-send-protocol';
+import type { AutoSendMode } from '../model/auto-send';
 import type { FilesSource } from './files-service';
 
 export interface AutoTransport {
@@ -178,7 +179,8 @@ export class AutoSendService {
     if (category) task.categoryName = category.name;
     return category?.items ?? [];
   }
-  async handle(tabId: number, receiver: string, request: AutoRequest): Promise<AutoSnapshot> {
+  async handle(tabId: number, receiver: string, request: Exclude<AutoRequest, { type: 'auto:start' }> |
+    (Extract<AutoRequest, { type: 'auto:start' }> & { mode: AutoSendMode })): Promise<AutoSnapshot> {
     await this.queue.run(() => this.load());
     const needsDefault = ((request.type === 'auto:start' || request.type === 'auto:seek') && request.categoryId === 'default') ||
       (request.type === 'auto:resume' && this.state.tasks.some(task => task.id === request.id && task.categoryId === 'default'));

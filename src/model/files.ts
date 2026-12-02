@@ -13,12 +13,12 @@ export const filesPolicy = {
   localUploadOversizedOptimization: false,
 };
 export const filesAccept = '.jpg,.jpeg,.png,.gif,.webp,.bmp,.avif,.tif,.tiff';
-export const localUploadHostIds = ['litterbox', 'tmper', 'tmpfilelink', 'tmpfiles', 'imglink'] as const;
+export const localUploadHostIds = ['tmper', 'litterbox', 'tmpfilelink', 'tmpfiles', 'imglink'] as const;
 export type LocalUploadHostId = typeof localUploadHostIds[number];
-export const defaultLocalUploadHost: LocalUploadHostId = 'litterbox';
-export const localUploadHosts: Record<LocalUploadHostId, { label: string; hint: string; reuseMs: number; recommended?: boolean }> = {
-  litterbox: { label: 'Litterbox', hint: 'Expires after 24 hours', reuseMs: 23 * 60 * 60 * 1000, recommended: true },
-  tmper: { label: 'tmper', hint: 'Expires after about 1 hour', reuseMs: 50 * 60 * 1000 },
+export const defaultLocalUploadHost: LocalUploadHostId = 'tmper';
+export const localUploadHosts: Record<LocalUploadHostId, { label: string; hint: string; reuseMs: number }> = {
+  litterbox: { label: 'Litterbox', hint: 'Expires after 24 hours', reuseMs: 23 * 60 * 60 * 1000 },
+  tmper: { label: 'tmper.app', hint: 'Expires after about 1 hour', reuseMs: 50 * 60 * 1000 },
   tmpfilelink: { label: 'tmpfile.link', hint: 'Expires after 7 days', reuseMs: 6 * 24 * 60 * 60 * 1000 },
   tmpfiles: { label: 'tmpfiles.org', hint: 'Expires after 48 hours', reuseMs: 47 * 60 * 60 * 1000 },
   imglink: { label: 'ImgLink', hint: 'Expires after 24 hours', reuseMs: 23 * 60 * 60 * 1000 },
@@ -40,7 +40,7 @@ export interface FilesSnapshot {
 }
 export function localUploadHostOptionLabel(id: LocalUploadHostId): string {
   const host = localUploadHosts[id];
-  return host.recommended ? `${host.label} (recommended)` : host.label;
+  return id === defaultLocalUploadHost ? `${host.label} (recommended)` : host.label;
 }
 export function canReuseHostedUrl(item: LocalImage, host: LocalUploadHostId, now = Date.now()): boolean {
   if (!item.hostedUrl || item.hostedHost !== host || item.hostedAt === undefined) return false;
