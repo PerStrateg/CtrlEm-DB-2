@@ -28,6 +28,7 @@ const toastDurationMs = 2200, closeAnimationMs = 140;
 export class MediaController {
   private readonly mounted = new Map<string, MountedMedia>();
   private hover?: MediaActionBar;
+  private hoverTarget?: HTMLElement;
   private observer?: MutationObserver;
   private scheduled = false;
   private readonly pendingRoots = new Set<HTMLElement>();
@@ -65,10 +66,11 @@ export class MediaController {
       event.target.closest('.ctrlem-popover, .ctrlem-db-tooltip')) return;
     const target = this.generic.resolve(event.target);
     if (!target) return this.hideHover();
-    if (!this.hover || this.hover.element.dataset.kind !== target.resource.kind) {
+    this.hoverTarget = target.element;
+    if (this.hover?.currentResource.kind !== target.resource.kind) {
       this.hover?.remove();
-      this.hover = this.createBar(target.resource, target.element, target.element);
-      this.hover.element.dataset.kind = target.resource.kind;
+      this.hover = this.createBar(target.resource, current =>
+        (this.hoverTarget && this.generic.resolve(this.hoverTarget)?.resource) ?? current);
       this.hover.element.classList.add('ctrlem-media-actions-floating');
     } else this.hover.set(target.resource);
     this.reflectBarFeedback(this.hover, target.resource);
@@ -107,7 +109,8 @@ export class MediaController {
       found.add(target.key);
       const current = this.mounted.get(target.key);
       if (current?.element !== target.element) this.detach(current);
-      const bar = current?.bar ?? this.createBar(target.resource, root, target.element);
+      const bar = current?.element === target.element ? current.bar : this.createBar(target.resource,
+        resource => this.liveResource(root, target.element, resource));
       bar.set(target.resource);
       this.reflectBarFeedback(bar, target.resource);
       target.element.classList.add('ctrlem-media-host');
@@ -125,12 +128,11 @@ export class MediaController {
     }
   }
 
-  private createBar(resource: MediaResource, root: HTMLElement, element: HTMLElement): MediaActionBar {
-    const live = () => this.liveResource(root, element, resource);
+  private createBar(resource: MediaResource, resolveCurrent: (current: MediaResource) => MediaResource): MediaActionBar {
     const bar = new MediaActionBar(this.document, resource, {
-      send: (action, current) => void this.quickSend(live(), action),
+      send: (action, current) => void this.quickSend(resolveCurrent(current), action),
       openSettings: anchor => this.openRecipients(anchor),
-      openSave: (anchor, current) => this.openSave(anchor, live()),
+      openSave: (anchor, current) => this.openSave(anchor, resolveCurrent(current)),
     });
     bar.applyRecipients(this.preferences.recipientNames,
       this.recipientBlocks(this.preferences.current?.selectedRecipients ?? [], resource.kind));
