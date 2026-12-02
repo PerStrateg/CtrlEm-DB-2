@@ -1,5 +1,5 @@
 import { z } from './validation';
-import { autoCommandKeys, autoSendLimits } from '../model/auto-send';
+import { autoCommandKeys, autoSendLimits, autoSendModes } from '../model/auto-send';
 import type { AutoCommandKey, AutoState } from '../model/auto-send';
 import type { Item } from '../model/library';
 import type { SendCommand } from '../model/send-command';
@@ -14,7 +14,7 @@ export const autoRequestSchema = z.discriminatedUnion('type', [
     source: z.literal('files').optional(),
     parameters: sendCommandSchema.optional(),
     categoryId: z.union([z.string().uuid(), z.literal('default')]).optional(), itemId: z.string().min(1).optional(),
-    intervalSeconds: z.number().int().min(autoSendLimits.minSeconds).max(autoSendLimits.maxSeconds) }).strict(),
+    intervalSeconds: z.number().int().min(autoSendLimits.minSeconds).max(autoSendLimits.maxSeconds), mode: z.enum(autoSendModes) }).strict(),
   z.object({ type: z.literal('auto:stop'), id: z.string().uuid() }).strict(),
   z.object({ type: z.literal('auto:seek'), taskId: z.string().uuid(),
     source: z.literal('files').optional(), categoryId: z.union([z.string().uuid(), z.literal('default')]).optional(), itemId: z.string().min(1) }).strict(),

@@ -64,8 +64,8 @@ export class AutoSendService {
       if (task.retryExecution && !category.items.some(item => item.id === task.retryExecution!.itemId)) {
         delete task.retryExecution; task.retryCount = 0; delete task.failureCode;
         task.nextItemId = task.highlightedItemId = nextAutoItem(task, category.items)?.id;
-        task.orderIds = category.items.map(item => item.id);
-        if (!category.items.length) this.pause(task, 'empty');
+        if (task.mode === 'loop') task.orderIds = category.items.map(item => item.id);
+        if (!task.nextItemId) this.endEmptyTask(state, task);
         else if (task.reason === 'failed') { task.status = 'queued'; delete task.reason; }
         changed = true;
       }
@@ -85,7 +85,7 @@ export class AutoSendService {
       this.notice(state, task);
       this.cooldown(state, task, this.now());
       if (task.status === 'stopping') state.tasks = state.tasks.filter(entry => entry !== task);
-      else this.advance(task, this.now());
+      else this.advance(state, task, this.now());
     }
     for (const send of state.sends.filter(send => send.execution)) {
       this.notice(state, send); this.cooldown(state, send, this.now());
@@ -152,10 +152,18 @@ export class AutoSendService {
     state.nextAllowedAt = Math.max(state.nextAllowedAt, now + sendQueueLimits.userMs);
     if (entry.receiver.startsWith('group:')) state.groupAllowedAt = Math.max(state.groupAllowedAt, now + sendQueueLimits.groupMs);
   }
-  private advance(task: AutoTask, now: number): void {
+  private endEmptyTask(state: AutoState, task: AutoTask): void {
+    if (task.mode === 'once') state.tasks = state.tasks.filter(entry => entry !== task);
+    else this.pause(task, 'empty');
+  }
+  private advance(state: AutoState, task: AutoTask, now: number): void {
     if (task.execution && task.selectionRevision === task.execution.selectionRevision) {
       const index = task.orderIds.indexOf(task.execution.itemId ?? '');
-      task.nextItemId = task.orderIds[(index + 1) % task.orderIds.length];
+      task.nextItemId = task.orderIds[index + 1] ?? (task.mode === 'loop' ? task.orderIds[0] : undefined);
+    }
+    if (task.mode === 'once' && !task.nextItemId) {
+      this.endEmptyTask(state, task);
+      return;
     }
     task.status = 'queued'; task.dueAt = now + task.intervalSeconds * 1000;
     task.retryCount = 0; delete task.execution; delete task.retryExecution; delete task.reason; delete task.failureCode;
@@ -206,11 +214,12 @@ export class AutoSendService {
           if (!page || page.receiver !== receiver || !page.commands.includes(request.command)) throw new AutoSendError('Open the command on the recipient’s page.');
           const task: AutoTask = { id: crypto.randomUUID(), receiver, command: request.command, tabId: request.source === 'files' ? tabId : undefined,
             source: request.source, parameters: request.parameters, categoryId: request.categoryId, categoryName: request.source === 'files' ? 'Local Upload' : request.categoryId === 'default' ? 'Default' : '',
-            intervalSeconds: request.intervalSeconds, status: 'queued', dueAt: this.now(), orderIds: [], nextItemId: request.itemId, selectionRevision: 0 };
+            intervalSeconds: request.intervalSeconds, mode: request.command === 'sendOrDelete' ? 'loop' : request.mode,
+            status: 'queued', dueAt: this.now(), orderIds: [], selectionRevision: 0 };
           const items = await this.items(task, defaultItems);
           if (task.command !== 'sendOrDelete' && !items.length) throw new AutoSendError('Choose a non-empty category.');
           task.orderIds = items.map(item => item.id);
-          task.nextItemId = nextAutoItem(task, items)?.id;
+          task.nextItemId = items.find(item => item.id === request.itemId)?.id ?? items[0]?.id;
           task.highlightedItemId = task.nextItemId;
           state.tasks.push(task); break;
         }
@@ -221,8 +230,14 @@ export class AutoSendService {
           }
           const items = await this.items(task, defaultItems);
           if (!items.some(item => item.id === request.itemId)) throw new AutoSendError('The selected item is no longer available. Choose another item.');
+          if (task.mode === 'once') {
+            if (request.itemId === task.nextItemId) return this.snapshot();
+            const current = task.orderIds.indexOf(task.nextItemId ?? '');
+            if (current < 0 || task.orderIds.indexOf(request.itemId) <= current) return this.snapshot();
+          }
           task.nextItemId = task.highlightedItemId = request.itemId;
-          task.orderIds = items.map(item => item.id); task.selectionRevision++; delete task.retryExecution;
+          if (task.mode === 'loop') task.orderIds = items.map(item => item.id);
+          task.selectionRevision++; delete task.retryExecution;
           delete task.preparation; delete task.preparedItemId;
           break;
         }
@@ -329,13 +344,18 @@ export class AutoSendService {
         if (affected) {
           if (task.execution?.itemId === id) task.execution.sourceInvalidated = true;
           task.nextItemId = task.highlightedItemId = nextAutoItem(task, items)?.id;
+          if (task.mode === 'once' && !task.nextItemId) {
+            if (task.execution) task.status = 'stopping';
+            return Boolean(task.execution);
+          }
           task.selectionRevision++;
           delete task.preparation; delete task.preparedItemId; delete task.retryExecution; delete task.fileError;
           if (task.reason === 'file' || task.reason === 'empty' || task.reason === 'failed') {
             task.status = 'queued'; task.retryCount = 0; delete task.reason; delete task.failureCode;
           }
         }
-        task.orderIds = items.map(item => item.id); return true;
+        if (task.mode === 'loop') task.orderIds = items.map(item => item.id);
+        return true;
       });
       await this.commit(state);
     });
@@ -378,8 +398,14 @@ export class AutoSendService {
       if (task.source === 'files') {
         const items = await this.files!.items();
         const id = manual(task) ? task.fileId : nextAutoItem(task, items)?.id;
-        if (!id || !items.some(item => item.id === id)) { this.pause(task, 'empty'); await this.commit(state); return; }
-        if (!manual(task)) { task.orderIds = items.map(item => item.id); task.nextItemId = task.highlightedItemId = id; }
+        if (!id || !items.some(item => item.id === id)) {
+          if (manual(task)) this.pause(task, 'empty'); else this.endEmptyTask(state, task);
+          await this.commit(state); return;
+        }
+        if (!manual(task)) {
+          if (task.mode === 'loop') task.orderIds = items.map(item => item.id);
+          task.nextItemId = task.highlightedItemId = id;
+        }
         if (task.preparedItemId !== id) { await this.prepareFile(state, task, id); return; }
       }
       this.preparing.add(task.id);
@@ -441,9 +467,10 @@ export class AutoSendService {
       }
       const item = nextAutoItem(task, items);
       if (task.command !== 'sendOrDelete' && !item) {
-        this.pause(task, 'empty'); await this.commit(state); return;
+        this.endEmptyTask(state, task); await this.commit(state); return;
       }
-      task.orderIds = items.map(item => item.id); task.nextItemId = item?.id;
+      if (task.mode === 'loop') task.orderIds = items.map(item => item.id);
+      task.nextItemId = item?.id;
       task.highlightedItemId = item?.id;
       task.status = 'running';
       task.execution = { token: crypto.randomUUID(), receiver: task.receiver, command: task.command,
@@ -478,10 +505,10 @@ export class AutoSendService {
     if (task.status === 'stopping') remove();
     else if (task.execution?.sourceInvalidated) {
       if (outcome.status === 'paused' && outcome.reason === 'unknown') this.notice(state, task);
-      if (!manual(task)) this.advance(task, now);
+      if (!manual(task)) this.advance(state, task, now);
     } else if (outcome.status === 'success' || outcome.reason === 'unknown') {
       if (outcome.status !== 'success') this.notice(state, task);
-      if (manual(task)) remove(); else this.advance(task, now);
+      if (manual(task)) remove(); else this.advance(state, task, now);
     } else if (outcome.reason === 'failed' || outcome.reason === 'busy') {
       const count = outcome.reason === 'failed' ? (task.retryCount ?? 0) + 1 : task.retryCount ?? 0;
       task.retryCount = count;

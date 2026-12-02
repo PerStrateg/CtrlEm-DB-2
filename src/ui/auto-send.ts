@@ -1,7 +1,7 @@
 import { createInfoButton } from './info-tip';
-import { autoCommandLabel, autoSendLimits, pauseReasons, orderedQueue, projectedSendTimes, isManualSend, sendFailureMessages } from '../model/auto-send';
+import { autoCommandLabel, autoSendLimits, autoSendModes, pauseReasons, orderedQueue, projectedSendTimes, isManualSend, sendFailureMessages } from '../model/auto-send';
 import { sendQueueLimits } from '../model/send-command';
-import type { AutoCommandKey, AutoTask } from '../model/auto-send';
+import type { AutoCommandKey, AutoSendMode, AutoTask } from '../model/auto-send';
 import { receiverLabel } from '../model/send-command';
 import type { AutoSnapshot } from '../shared/auto-send-protocol';
 
@@ -15,6 +15,18 @@ function flag(element: HTMLElement, name: 'hidden' | 'disabled', value: boolean)
 function button(document: Document, label: string, action: () => void): HTMLButtonElement {
   const element = document.createElement('button'); element.type = 'button';
   element.textContent = label; element.addEventListener('click', action); return element;
+}
+export function autoSendModeSelect(document: Document): HTMLSelectElement {
+  const select = document.createElement('select');
+  select.className = 'ctrlem-db-auto-mode';
+  select.setAttribute('aria-label', 'Auto-send mode');
+  for (const mode of autoSendModes) {
+    const option = document.createElement('option');
+    option.value = mode;
+    option.textContent = mode === 'once' ? 'Once' : 'Loop';
+    select.append(option);
+  }
+  return select;
 }
 function taskDetails(task: Pick<AutoTask, 'status' | 'reason' | 'failureCode' | 'retryCount' | 'fileError' | 'preparation'>): string {
   if (task.fileError) return task.fileError;
@@ -35,6 +47,7 @@ function countdown(at: number, now: number): string {
 export class AutoSendControl {
   readonly element: HTMLElement;
   readonly interval: HTMLInputElement;
+  private readonly modeSelect?: HTMLSelectElement;
   private readonly toggle: HTMLButtonElement;
   private readonly preferenceMessage: HTMLElement;
   private readonly preferenceRetry: HTMLButtonElement;
@@ -55,13 +68,19 @@ export class AutoSendControl {
     this.toggle.className = 'ctrlem-db-auto-toggle';
     const info = createInfoButton(document, 'About auto-send', key === 'sendOrDelete'
       ? 'A repeats this command. The number is seconds between sends. Press A again to stop.'
-      : 'A sends items from this category in order. The number is seconds between sends. Press A again to stop.');
-    this.element.append(this.interval, this.toggle, info);
+      : 'Once sends from the selected item to the end. Loop starts again at the first item. Press A to start or stop.');
+    this.element.append(this.interval);
+    if (key !== 'sendOrDelete') {
+      this.modeSelect = autoSendModeSelect(document);
+      this.element.append(this.modeSelect);
+    }
+    this.element.append(this.toggle, info);
     const status = document.createElement('div'); status.className = 'ctrlem-db-interval-status'; status.hidden = true;
     this.preferenceMessage = document.createElement('span'); this.preferenceMessage.setAttribute('role', 'status');
     this.preferenceRetry = button(document, 'Retry', () => {}); this.preferenceRetry.hidden = true;
     status.append(this.preferenceMessage, this.preferenceRetry); this.element.append(status);
   }
+  get mode(): AutoSendMode { return this.modeSelect?.value === 'once' ? 'once' : 'loop'; }
   preferred(seconds: number): void {
     this.preferredSeconds = seconds;
     if (!this.task) this.interval.value = String(seconds);
@@ -81,6 +100,10 @@ export class AutoSendControl {
     attribute(this.toggle, 'aria-busy', String(Boolean(pending || task?.status === 'stopping')));
     flag(this.toggle, 'disabled', Boolean(pending) || task?.status === 'stopping' || !connected || (!task && !this.preferenceReady));
     flag(this.interval, 'disabled', Boolean(task || pending) || !this.preferenceReady);
+    if (this.modeSelect) {
+      flag(this.modeSelect, 'disabled', Boolean(task || pending));
+      if (task && this.modeSelect.value !== task.mode) this.modeSelect.value = task.mode;
+    }
     if (task && this.interval.value !== String(task.intervalSeconds)) this.interval.value = String(task.intervalSeconds);
   }
 }

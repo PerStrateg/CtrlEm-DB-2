@@ -118,7 +118,7 @@ export class AutoSendController {
     const context = key === 'sendOrDelete' ? undefined : this.pickers.context(key);
     if (context?.loading || context?.loadError) { this.error = 'Wait for the library to load, then retry.'; this.render(); return; }
     void this.act({ type: 'auto:start', command: key, parameters: this.page.native.capture(key, false), categoryId: context?.selection.categoryId,
-      itemId: context?.selection.itemId, intervalSeconds: control.interval.valueAsNumber }, key, 'Starting…');
+      itemId: context?.selection.itemId, intervalSeconds: control.interval.valueAsNumber, mode: control.mode }, key, 'Starting…');
   }
   private reconcile(): void {
     if (this.disposed) return;

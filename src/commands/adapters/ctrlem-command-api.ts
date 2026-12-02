@@ -11,7 +11,8 @@ export interface CommandApiDiagnostic {
   command: ApiCommandKey;
   durationMs?: number;
   status?: number;
-  code?: 'http' | 'network' | 'timeout' | 'validation';
+  code?: 'http' | 'network' | 'timeout' | 'validation' | 'invalid-response' | 'site-rejected';
+  failureCode?: SendFailureCode;
   retryAfterMs?: number;
 }
 
@@ -33,13 +34,17 @@ function retryAfter(response: Response, now: number): number | undefined {
   return Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds : undefined;
 }
 
+const httpFailureCodes: Partial<Record<number, SendFailureCode>> = {
+  401: 'signIn', 403: 'accessDenied', 404: 'notFound', 429: 'rateLimit',
+};
+
 export class CtrlemCommandApiAdapter implements CommandApiPort {
   constructor(private readonly request: typeof fetch, private readonly report: CommandApiReporter,
     private readonly now = Date.now) {}
 
   async execute(execution: AutoExecution): Promise<AutoOutcome> {
     const command = apiCommandKey(execution.command);
-    const receiverKind = execution.receiver.startsWith('group:') ? 'group' : 'user';
+    const receiverKind: CommandApiDiagnostic['receiverKind'] = execution.receiver.startsWith('group:') ? 'group' : 'user';
     if (!command) return { status: 'paused', reason: 'invalid', failureCode: 'rejected' };
     const serialized = serializeApiCommand(apiCommandFromExecution(execution));
     if (!serialized.ok) return this.invalid(execution, receiverKind, command, serialized.failureCode);
@@ -61,20 +66,29 @@ export class CtrlemCommandApiAdapter implements CommandApiPort {
         method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', signal: controller.signal,
         headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
-      const durationMs = this.now() - startedAt;
+      const resultDetails = { requestId, receiverKind, command, status: response.status };
       if (response.ok) {
-        if (response.redirected || !response.headers.get('content-type')?.includes('application/json')) return { status: 'paused', reason: 'unknown' };
-        const result: unknown = await response.json();
-        if (!result || typeof result !== 'object' || !('success' in result) || typeof result.success !== 'boolean') return { status: 'paused', reason: 'unknown' };
-        if (!result.success) return { status: 'paused', reason: 'invalid', failureCode: 'rejected' };
-        this.report({ event: 'response', requestId, receiverKind, command, status: response.status, durationMs });
-        return { status: 'success' };
+        const result: unknown = !response.redirected && response.headers.get('content-type')?.includes('application/json')
+          ? await response.json().catch(error => {
+            if (!(error instanceof SyntaxError)) throw error;
+          }) : undefined;
+        const details = { ...resultDetails, durationMs: this.now() - startedAt };
+        if (!result || typeof result !== 'object' || !('success' in result) || typeof result.success !== 'boolean') {
+          this.report({ event: 'failure', ...details, code: 'invalid-response' });
+          return { status: 'paused', reason: 'unknown' };
+        }
+        if (result.success) {
+          this.report({ event: 'response', ...details });
+          return { status: 'success' };
+        }
+        this.report({ event: 'failure', ...details, code: 'site-rejected', failureCode: 'rejected' });
+        return { status: 'paused', reason: 'invalid', failureCode: 'rejected' };
       }
       const retryAfterMs = retryAfter(response, this.now());
-      this.report({ event: 'failure', requestId, receiverKind, command, status: response.status,
-        durationMs, code: 'http', retryAfterMs });
-      if (response.status === 429) return { status: 'paused', reason: 'failed', failureCode: 'rateLimit', retryAfterMs };
-      return response.status >= 500 ? { status: 'paused', reason: 'unknown' } : { status: 'paused', reason: 'invalid', failureCode: 'rejected' };
+      const failureCode = httpFailureCodes[response.status] ?? (response.status < 500 ? 'rejected' : undefined);
+      this.report({ event: 'failure', ...resultDetails, durationMs: this.now() - startedAt, code: 'http', failureCode, retryAfterMs });
+      if (failureCode === 'rateLimit') return { status: 'paused', reason: 'failed', failureCode, retryAfterMs };
+      return failureCode ? { status: 'paused', reason: 'invalid', failureCode } : { status: 'paused', reason: 'unknown' };
     } catch (error) {
       const timedOut = error instanceof Error && error.name === 'AbortError';
       this.report({ event: 'failure', requestId, receiverKind, command, durationMs: this.now() - startedAt,
@@ -85,7 +99,7 @@ export class CtrlemCommandApiAdapter implements CommandApiPort {
 
   private invalid(execution: AutoExecution, receiverKind: 'group' | 'user', command: ApiCommandKey,
     failureCode: SendFailureCode): AutoOutcome {
-    this.report({ event: 'failure', requestId: execution.token, receiverKind, command, code: 'validation' });
+    this.report({ event: 'failure', requestId: execution.token, receiverKind, command, code: 'validation', failureCode });
     return { status: 'paused', reason: 'invalid', failureCode };
   }
 }
@@ -97,7 +111,7 @@ export function reportCommandApi(diagnostic: CommandApiDiagnostic): void {
     requestId: diagnostic.requestId, receiverKind: diagnostic.receiverKind, command: diagnostic.command,
     outcome: diagnostic.event === 'start' ? 'start' as const : diagnostic.event === 'response' ? 'success' as const : 'failed' as const,
     durationMs: diagnostic.durationMs, status: diagnostic.status, code: diagnostic.code,
-    retryAfterMs: diagnostic.retryAfterMs,
+    retryAfterMs: diagnostic.retryAfterMs, failureCode: diagnostic.failureCode,
   };
   void chrome.tabs.query({ url: ['https://ctrlem.com/u/*', 'https://ctrlem.com/groups/*'] }).then(tabs => {
     for (const tab of tabs) if (tab.id !== undefined) reportTabDiagnostic(tab.id, 'command.api', details);

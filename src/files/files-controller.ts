@@ -174,7 +174,7 @@ export class FilesController {
     try {
       this.accept(await this.auto.request(this.task ? { type: 'auto:stop', id: this.task.id } :
         { type: 'auto:start', source: 'files', command: 'popupImage', itemId: this.state.selected, intervalSeconds: this.state.interval,
-          parameters: this.sender.native.capture('popupImage', false) })); this.ui.message('');
+          mode: this.ui.autoMode, parameters: this.sender.native.capture('popupImage', false) })); this.ui.message('');
     } catch (error) { this.error(error); }
   }
   dispose(): void {

@@ -4,6 +4,8 @@ import { sendQueueLimits } from './send-command';
 
 export const autoCommandKeys = [...commandKeys, 'sendOrDelete'] as const;
 export type AutoCommandKey = typeof autoCommandKeys[number];
+export const autoSendModes = ['once', 'loop'] as const;
+export type AutoSendMode = typeof autoSendModes[number];
 export const autoSendLimits = { defaultSeconds: 3, minSeconds: 3, maxSeconds: 3600, resultTimeoutMs: 15_000, probeTimeoutMs: 2_000, maxNotices: 100 };
 export const autoCommandLabel = (key: AutoCommandKey): string => key === 'sendOrDelete' ? 'Send or Delete' : commands[key].label;
 export const pauseReasons = {
@@ -31,6 +33,9 @@ export const sendFailureMessages = {
   textLength: 'Write For Me text must be 200 characters or less.',
   count: 'Write For Me count must be between 1 and 5.',
   session: 'A session is already in progress.',
+  signIn: 'Sign in to CtrlEm before sending.',
+  accessDenied: 'CtrlEm denied access to this command.',
+  notFound: 'CtrlEm could not find the recipient or command.',
   rejected: 'The site rejected this command. Check its settings.',
 } as const;
 export type SendFailureCode = keyof typeof sendFailureMessages;
@@ -41,7 +46,7 @@ export interface AutoTask {
   preparedItemId?: string;
   fileError?: string;
   id: string; receiver: string; command: AutoCommandKey; tabId?: number;
-  categoryId?: string; categoryName: string; intervalSeconds: number;
+  categoryId?: string; categoryName: string; intervalSeconds: number; mode: AutoSendMode;
   status: 'queued' | 'running' | 'stopping' | 'paused'; reason?: PauseReason;
   dueAt: number; orderIds: string[]; nextItemId?: string;
   readinessAt?: number;
@@ -95,6 +100,8 @@ export function projectedSendTimes(state: Pick<AutoState, 'tasks' | 'sends' | 'n
     nextAllowedAt: state.nextAllowedAt, groupAllowedAt: state.groupAllowedAt,
   };
   const count = projected.tasks.length + projected.sends.length;
+  const remaining = new Map(projected.tasks.filter(task => task.mode === 'once').map(task =>
+    [task.id, task.orderIds.length - task.orderIds.indexOf(task.nextItemId ?? '')]));
   let cursor = now;
   while (times.size < count) {
     let entry = orderedQueue(projected, cursor)[0]!;
@@ -105,16 +112,33 @@ export function projectedSendTimes(state: Pick<AutoState, 'tasks' | 'sends' | 'n
     projected.nextAllowedAt = cursor + sendQueueLimits.userMs;
     if (entry.receiver.startsWith('group:')) projected.groupAllowedAt = cursor + sendQueueLimits.groupMs;
     if (isManualSend(entry)) projected.sends = projected.sends.filter(send => send.id !== entry.id);
-    else { entry.dueAt = cursor + entry.intervalSeconds * 1000; delete entry.readinessAt; }
+    else {
+      const left = remaining.get(entry.id);
+      if (left === 1) projected.tasks = projected.tasks.filter(task => task !== entry);
+      else {
+        if (left !== undefined) remaining.set(entry.id, left - 1);
+        entry.dueAt = cursor + entry.intervalSeconds * 1000; delete entry.readinessAt;
+      }
+    }
   }
   return times;
 }
 
 /** Continue in the saved order when the next item was deleted between attempts. */
-export function nextAutoItem<T extends { id: string }>(task: Pick<AutoTask, 'orderIds' | 'nextItemId'>, items: T[]): T | undefined {
+export function nextAutoItem<T extends { id: string }>(task: Pick<AutoTask, 'mode' | 'orderIds' | 'nextItemId'>, items: T[]): T | undefined {
   const selected = items.find(item => item.id === task.nextItemId);
-  if (selected) return selected;
   const index = task.orderIds.indexOf(task.nextItemId ?? '');
-  const remaining = index < 0 ? [] : [...task.orderIds.slice(index + 1), ...task.orderIds.slice(0, index)];
-  return remaining.map(id => items.find(item => item.id === id)).find(Boolean) ?? items[0];
+  if (task.mode === 'once' && index < 0) return undefined;
+  if (selected) return selected;
+  const byId = new Map(items.map(item => [item.id, item]));
+  for (let i = index + 1; index >= 0 && i < task.orderIds.length; i++) {
+    const item = byId.get(task.orderIds[i]!);
+    if (item) return item;
+  }
+  if (task.mode === 'once') return undefined;
+  for (let i = 0; i < index; i++) {
+    const item = byId.get(task.orderIds[i]!);
+    if (item) return item;
+  }
+  return items[0];
 }

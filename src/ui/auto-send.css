@@ -1,8 +1,9 @@
 .ctrlem-db-send-row { display: grid; grid-template-columns: minmax(0, 1fr) 48px 36px 28px; align-items: center; gap: 8px; min-width: 0; }
+.ctrlem-db-send-row:has(.ctrlem-db-auto-mode) { grid-template-columns: minmax(0, 1fr) 48px auto 36px 28px; }
 .ctrlem-db-auto-control { display: contents; }
 .ctrlem-db-interval-status { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: .8rem; color: var(--text-secondary); }
 .ctrlem-db-interval-status[hidden] { display: none; }
-.ctrlem-db-send-row > .ctrlem-db-queued-send, .ctrlem-db-auto-control > :is(input, button:not(.ctrlem-db-info)) { height: 36px; min-height: 36px; margin: 0; box-sizing: border-box; min-width: 0; width: 100%; padding: 0 8px; }
+.ctrlem-db-send-row > .ctrlem-db-queued-send, .ctrlem-db-auto-control > :is(input, select, button:not(.ctrlem-db-info)) { height: 36px; min-height: 36px; margin: 0; box-sizing: border-box; min-width: 0; width: 100%; padding: 0 8px; }
 .ctrlem-db-auto-control > input[type=number] { text-align: center; padding: 0 4px; }
 .ctrlem-db-auto-control .ctrlem-db-auto-toggle { padding: 0; font-weight: 600; }
 .ctrlem-db-auto-toggle[aria-pressed='true'] { background: var(--accent-primary); color: var(--text-primary); }

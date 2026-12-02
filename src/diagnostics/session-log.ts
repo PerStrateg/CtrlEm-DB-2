@@ -26,7 +26,7 @@ const detailsSchema = z.object({
   code: z.enum(codes).optional(),
   stage: z.enum(['access', 'settings', 'page', 'token', 'upload', 'response', 'transfer', 'decode', 'resize', 'encode']).optional(),
   reason: z.enum(['unavailable', 'empty', 'failed', 'invalid', 'unknown', 'interrupted', 'busy', 'storage', 'file']).optional(),
-  failureCode: z.enum(['rateLimit', 'required', 'url', 'textLength', 'count', 'session', 'rejected']).optional(),
+  failureCode: z.enum(['rateLimit', 'required', 'url', 'textLength', 'count', 'session', 'rejected', 'signIn', 'accessDenied', 'notFound']).optional(),
   request: z.enum(['library:load', 'library:change', 'library:capture', 'library:import', 'library:add-upload', 'library:session',
     'picker:load', 'picker:select', 'auto:snapshot', 'auto:start', 'auto:stop', 'auto:seek', 'auto:stop-all', 'auto:resume',
     'auto:open', 'auto:manual', 'auto:enqueue', 'auto:dismiss',
