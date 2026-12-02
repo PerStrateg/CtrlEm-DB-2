@@ -1,6 +1,6 @@
 # Ctrlem DB privacy policy
 
-Version 2.1.6 | Strateg | December 2, 2026
+Version 2.1.7 | Strateg | December 3, 2026
 
 Ctrlem DB contains no analytics or telemetry and does not send user data to its developer. Your library and settings are stored locally in your browser profile. The extension does not use browser sync for this data.
 
@@ -20,7 +20,7 @@ Each CtrlEm tab also keeps a bounded diagnostic log in memory, reset when the pa
 | Catbox audio and video uploads | Selected audio and video files go to Catbox, with your userhash if configured. |
 | RedGifs | Embedded pages, searches, API calls and video playback contact RedGifs and its media hosts. The integration uses temporary API tokens and browser cookies, including copying RedGifs cookies into the CtrlEm storage partition for embedded access. |
 | Save website media | A file you choose is downloaded without source cookies, then uploaded through the corresponding image/video provider and added to your local library. |
-| Send website media | On HTTP/HTTPS pages, the extension identifies direct image and video URLs. Selected images outside supported Discord and RedGifs media hosts are downloaded without source cookies, prepared locally and uploaded to CtrlEm before sending. Supported media links and videos are sent directly through its authenticated command API. Only files you choose are uploaded. |
+| Send website media | On HTTP/HTTPS pages, the extension identifies direct image and video URLs. It checks the command permissions of selected groups on CtrlEm. Selected images outside supported Discord and RedGifs media hosts are downloaded without source cookies, prepared locally and uploaded to CtrlEm before sending. Supported media links and videos are sent directly through its authenticated command API. Only files you choose are uploaded. |
 | Preview and cache | Media URLs in your library are requested from their hosts and CDNs for previews and local caching. Background cache requests omit credentials and the Referer header; embedded pages and ordinary browser media requests can use browser-managed cookies and referrers. |
 
 Keys and other authorization data are sent to their corresponding providers. The developer does not receive them. Files, messages and authorization data can contain personal information. Services receiving requests also receive ordinary network metadata, such as your IP address. Their own privacy policies, tracking and retention practices apply. The extension cannot guarantee that third-party pages contain no analytics.
