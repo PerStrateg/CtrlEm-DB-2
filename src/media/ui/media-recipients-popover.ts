@@ -1,7 +1,8 @@
 import type { MediaRecipient } from '../domain/media-settings';
+import { recipientQueryCharacters, touchRecentRecipients } from '../domain/media-composer';
 import type { MediaPreferencesStore } from './media-preferences';
 import { createInfoButton } from '../../ui/info-tip';
-import { describeRecipientsError, logRecipients, logRecipientsHint } from '../recipients-debug';
+import { CtrlemApiError, ctrlemSignInMessage } from '../../shared/ctrlem-api';
 
 const searchDelayMs = 250;
 type RecipientTab = 'recent' | MediaRecipient['kind'];
@@ -9,7 +10,6 @@ type RecipientTab = 'recent' | MediaRecipient['kind'];
 /** Recipients only: chips with immediate removal, and a collapsed directory that costs no request until opened. */
 export class MediaRecipientsPopover {
   private tab: RecipientTab = 'recent';
-  private query = '';
   private searchTimer?: number;
   private sequence = 0;
   private readonly chips: HTMLElement;
@@ -34,7 +34,7 @@ export class MediaRecipientsPopover {
     this.disclosure = panel.querySelector('[data-disclosure]')!;
     this.status = panel.querySelector('[data-status]')!;
     panel.querySelector('header')!.append(createInfoButton(document, 'About recipients',
-      'Quick sends on all sites use these recipients. Video overlay goes to every selected person and to groups that allow it on CtrlEm; others are skipped.'));
+      `${ctrlemSignInMessage} Quick sends on all sites use these recipients. Video overlay goes to people and groups that allow it.`));
     this.disclosure.addEventListener('click', () => this.toggleDirectory());
     this.add.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach(button => button.addEventListener('click', () => {
       this.tab = button.dataset.kind as RecipientTab;
@@ -46,8 +46,9 @@ export class MediaRecipientsPopover {
       else void this.search();
     }));
     const search = this.add.querySelector<HTMLInputElement>('[data-search]')!;
+    search.maxLength = recipientQueryCharacters;
     const scheduleSearch = () => {
-      this.query = search.value.trim();
+      this.sequence++;
       this.document.defaultView!.clearTimeout(this.searchTimer);
       this.searchTimer = this.document.defaultView!.setTimeout(() => void this.search(), searchDelayMs);
     };
@@ -95,29 +96,59 @@ export class MediaRecipientsPopover {
       list.textContent = 'No recent recipients';
       return;
     }
-    list.replaceChildren(...found.map(recipient => this.row(recipient)));
+    list.replaceChildren(...found.map(recipient => this.recentRow(recipient)));
+  }
+
+  private recentRow(recipient: MediaRecipient): HTMLElement {
+    const row = this.document.createElement('div');
+    row.className = 'ctrlem-popover-recent-row';
+    const remove = this.document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'ctrlem-popover-recent-remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remove ${recipient.label} from Recent`);
+    remove.addEventListener('click', () => this.removeRecent(recipient));
+    row.append(this.row(recipient), remove);
+    return row;
+  }
+
+  private removeRecent(recipient: MediaRecipient): void {
+    const current = this.store.current;
+    if (!current) return;
+    const index = current.recentRecipients.findIndex(item => item.receiver === recipient.receiver);
+    const recentRecipients = current.recentRecipients.filter(item => item.receiver !== recipient.receiver);
+    void this.store.commit({ ...current, recentRecipients }).catch(error => this.fail(error));
+    this.refresh();
+    const buttons = Array.from(this.add.querySelectorAll<HTMLButtonElement>('.ctrlem-popover-recent-remove'));
+    (buttons[index] ?? buttons.at(-1) ?? this.disclosure).focus();
   }
 
   private async search(): Promise<void> {
     if (!this.panel.isConnected || this.add.hidden || this.tab === 'recent') return;
+    this.document.defaultView!.clearTimeout(this.searchTimer);
     const search = this.add.querySelector<HTMLInputElement>('[data-search]')!;
-    this.query = search.value.trim();
     const list = this.add.querySelector('[data-list]')!;
     const sequence = ++this.sequence;
     this.rows.clear();
     list.textContent = 'Loading…';
     try {
-      const found = await this.recipients(this.tab, this.query);
+      const found = await this.recipients(this.tab, search.value.trim());
       if (!this.panel.isConnected || sequence !== this.sequence) return;
       list.replaceChildren(...found.map(recipient => this.row(recipient)));
       if (!found.length) list.textContent = 'Nothing found';
     } catch (error) {
-      if (sequence === this.sequence) {
-        list.textContent = 'Couldn’t load recipients.';
-        logRecipients('popover-ui', { kind: this.tab, queryLength: this.query.length, queryPreview: this.query.slice(0, 40),
-          page: this.document.location.href, ...describeRecipientsError(error) });
-        logRecipientsHint();
-      }
+      if (!this.panel.isConnected || sequence !== this.sequence) return;
+      const message = this.document.createElement('p');
+      message.setAttribute('role', 'status');
+      const failure = error instanceof CtrlemApiError ? error : undefined;
+      message.textContent = failure?.code === 'signIn' || failure?.code === 'accessDenied' ? failure.message : 'Couldn’t load recipients.';
+      const retry = this.document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'ctrlem-popover-recipient';
+      retry.textContent = 'Retry';
+      retry.addEventListener('click', () => void this.search());
+      list.replaceChildren(message, retry);
+      console.warn('[CtrlEm DB][recipients]', { event: 'picker-failure', kind: this.tab, code: failure?.code ?? 'unavailable' });
     }
   }
 
@@ -141,7 +172,10 @@ export class MediaRecipientsPopover {
     const selectedRecipients = selected
       ? current.selectedRecipients.filter(item => item.receiver !== recipient.receiver)
       : [...current.selectedRecipients, recipient];
-    void this.store.commit({ ...current, selectedRecipients }).catch(error => this.fail(error));
+    const recentRecipients = current.recentRecipients ?? [];
+    void this.store.commit({ ...current, selectedRecipients,
+      recentRecipients: selected ? recentRecipients : touchRecentRecipients(recentRecipients, [recipient]),
+    }).catch(error => this.fail(error));
     this.refresh();
   }
 

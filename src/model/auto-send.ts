@@ -1,6 +1,7 @@
 import { commandKeys, commands } from './commands';
 import type { SendCommand } from './send-command';
 import { sendQueueLimits } from './send-command';
+import { ctrlemSignInMessage } from '../shared/ctrlem-api';
 
 export const autoCommandKeys = [...commandKeys, 'sendOrDelete'] as const;
 export type AutoCommandKey = typeof autoCommandKeys[number];
@@ -14,6 +15,7 @@ export const pauseReasons = {
   empty: 'Category is missing or empty. Choose a non-empty category.',
   failed: 'The site reported an error. Check the page, then Resume.',
   invalid: 'Cancel or stop this task, correct the command, then send again.',
+  signIn: `${ctrlemSignInMessage} Then choose Resume.`,
   unknown: 'Result unknown. Check the page before resuming; the command may have been sent.',
   interrupted: 'Page reloaded or closed. Open the page, then Resume.',
   busy: 'Wait a moment, then Resume.',
@@ -34,13 +36,14 @@ export const sendFailureMessages = {
   textLength: 'Write For Me text must be 200 characters or less.',
   count: 'Write For Me count must be between 1 and 5.',
   session: 'A session is already in progress.',
-  signIn: 'Sign in to CtrlEm before sending.',
+  signIn: ctrlemSignInMessage,
   accessDenied: 'CtrlEm denied access to this command.',
   notFound: 'CtrlEm could not find the recipient or command.',
   rejected: 'The site rejected this command. Check its settings.',
 } as const;
 export type SendFailureCode = keyof typeof sendFailureMessages;
-export type AutoOutcome = { status: 'success' } | { status: 'paused'; reason: PauseReason; retryAfterMs?: number; failureCode?: SendFailureCode };
+export type AutoOutcome = { status: 'success'; recipientCount?: number } |
+  { status: 'paused'; reason: PauseReason; retryAfterMs?: number; failureCode?: SendFailureCode };
 export interface AutoTask {
   source?: 'files';
   preparation?: { token: string; itemId: string };

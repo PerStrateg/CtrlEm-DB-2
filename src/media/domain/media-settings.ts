@@ -10,9 +10,7 @@ export const mediaRecipientSchema = z.object({
   receiver: z.string().min(1).max(mediaSettingsLimits.receiverCharacters),
   kind: z.enum(['group', 'user']),
   label: z.string().min(1).max(mediaSettingsLimits.labelCharacters),
-  /** Group: from CtrlEm when known; omitted means overlay allowed. Ignored for users. */
-  videoOverlayEnabled: z.boolean().optional(),
-}).strict();
+});
 export type MediaRecipient = z.infer<typeof mediaRecipientSchema>;
 
 const hostnameSchema = z.string().min(1).max(mediaSettingsLimits.hostnameCharacters)

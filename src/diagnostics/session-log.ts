@@ -3,11 +3,11 @@ import { commandKeys } from '../model/commands';
 
 export const diagnosticLimits = { maxBytes: 5 * 1024 * 1024, maxEntries: 8192, headerBytes: 4096 };
 const events = ['session.start', 'session.end', 'upload', 'library', 'auto.request',
-  'files.import', 'files.prepare', 'files.operation', 'command.api', 'site.error', 'log.export'] as const;
+  'files.import', 'files.prepare', 'files.operation', 'command.api', 'recipient.api', 'site.error', 'log.export'] as const;
 const commands = [...commandKeys, 'sendOrDelete', 'session', 'other'] as const;
 const mimes = ['image/gif', 'image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/bmp', 'video/mp4', 'audio/mpeg', 'other'] as const;
 const codes = ['unknown', 'network', 'http', 'invalid-response', 'interrupted', 'file-read', 'unavailable',
-  'timeout', 'permission', 'quota', 'validation', 'decode', 'rate-limit', 'image-body-decode', 'image-body-read', 'stream-error', 'site-rejected'] as const;
+  'timeout', 'permission', 'quota', 'validation', 'decode', 'rate-limit', 'image-body-decode', 'image-body-read', 'stream-error', 'site-rejected', 'redirect'] as const;
 const number = z.number().finite().nonnegative().optional();
 const browserErrorPattern = /^(?:NS_ERROR_[A-Z0-9_]+|net::ERR_[A-Z0-9_]+)$/;
 const utf8Encoder = new TextEncoder();
@@ -22,10 +22,11 @@ const detailsSchema = z.object({
   width: number, height: number, frames: number, status: number, retryAfterMs: number,
   command: z.enum(commands).optional(), mime: z.enum(mimes).optional(),
   receiverKind: z.enum(['group', 'user']).optional(), requestId: z.string().uuid().optional(),
+  endpoint: z.enum(['groups', 'friends', 'users-search', 'profile']).optional(),
   provider: z.enum(['imgbb', 'catbox']).optional(),
   code: z.enum(codes).optional(),
   stage: z.enum(['access', 'settings', 'page', 'token', 'upload', 'response', 'transfer', 'decode', 'resize', 'encode']).optional(),
-  reason: z.enum(['unavailable', 'empty', 'failed', 'invalid', 'unknown', 'interrupted', 'busy', 'storage', 'file']).optional(),
+  reason: z.enum(['unavailable', 'empty', 'failed', 'invalid', 'signIn', 'unknown', 'interrupted', 'busy', 'storage', 'file']).optional(),
   failureCode: z.enum(['rateLimit', 'required', 'url', 'textLength', 'count', 'session', 'rejected', 'signIn', 'accessDenied', 'notFound']).optional(),
   request: z.enum(['library:load', 'library:change', 'library:capture', 'library:import', 'library:add-upload', 'library:session',
     'picker:load', 'picker:select', 'auto:snapshot', 'auto:start', 'auto:stop', 'auto:seek', 'auto:stop-all', 'auto:resume',

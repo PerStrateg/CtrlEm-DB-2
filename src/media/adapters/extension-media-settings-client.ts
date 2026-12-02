@@ -1,12 +1,12 @@
 import { mediaProfileHtmlSchema, mediaRecipientsSchema, mediaSettingsChangedSchema, mediaComposerChangedSchema } from '../../shared/media-settings-protocol';
-import { mediaSettingsSchema, type MediaRecipient, type MediaSettings } from '../domain/media-settings';
+import { mediaRecipientSchema, mediaSettingsSchema, type MediaRecipient, type MediaSettings } from '../domain/media-settings';
 import { mediaComposerPreferencesSchema, type MediaComposerPreferences } from '../domain/media-composer';
 import { controlCodeFromQuery } from '../domain/recipient-profile';
 import { profileDisplayName } from './profile-document';
 import type { MediaSettingsPort } from '../ports/media-settings-port';
-import { describeRecipientsError, logRecipients, logRecipientsHint } from '../recipients-debug';
+import { CtrlemApiError, isCtrlemApiErrorCode } from '../../shared/ctrlem-api';
 
-interface Reply { ok?: boolean; value?: unknown; error?: string }
+interface Reply { ok?: boolean; value?: unknown; error?: string; code?: unknown; status?: number }
 
 export class ExtensionMediaSettingsClient implements MediaSettingsPort {
   async load(): Promise<MediaSettings> { return mediaSettingsSchema.parse(await this.request({ type: 'media-settings:get' })); }
@@ -20,15 +20,32 @@ export class ExtensionMediaSettingsClient implements MediaSettingsPort {
     return mediaComposerPreferencesSchema.parse(await this.request({ type: 'media-settings:composer-save', preferences }));
   }
   async recipients(kind: MediaRecipient['kind'], query: string): Promise<MediaRecipient[]> {
-    const found = await this.directoryRecipients(kind, query);
-    if (found.length) return found;
     const code = kind === 'user' ? controlCodeFromQuery(query) : null;
-    if (!code) return [];
-    const html = await this.profileHtml(code);
-    if (!html) return [];
-    let label: string;
-    try { label = profileDisplayName(html); } catch { return []; }
-    return [{ receiver: code.toLowerCase(), kind: 'user', label }];
+    let directoryError: unknown;
+    try {
+      const value = await this.request({ type: 'media-settings:recipients', search: { kind, query } });
+      const found = mediaRecipientsSchema.safeParse(value);
+      if (!found.success) throw new CtrlemApiError('invalid-response');
+      if (found.data.length || !code) return found.data;
+    } catch (error) {
+      if (!code) throw error;
+      directoryError = error;
+    }
+
+    try {
+      const html = await this.profileHtml(code);
+      if (html) {
+        const recipient = mediaRecipientSchema.safeParse({
+          receiver: code.toLowerCase(), kind: 'user', label: profileDisplayName(html),
+        });
+        if (!recipient.success) throw new CtrlemApiError('invalid-response');
+        return [recipient.data];
+      }
+    } catch (error) {
+      throw directoryError ?? (error instanceof CtrlemApiError ? error : new CtrlemApiError('invalid-response'));
+    }
+    if (directoryError) throw directoryError;
+    return [];
   }
   async profileHtml(code: string): Promise<string> {
     return mediaProfileHtmlSchema.parse(await this.request({ type: 'media-settings:profile-html', code }));
@@ -50,20 +67,12 @@ export class ExtensionMediaSettingsClient implements MediaSettingsPort {
     chrome.runtime.onMessage.addListener(receive);
     return () => chrome.runtime.onMessage.removeListener(receive);
   }
-  private async directoryRecipients(kind: MediaRecipient['kind'], query: string): Promise<MediaRecipient[]> {
-    try {
-      const value = await this.request({ type: 'media-settings:recipients', search: { kind, query } });
-      return mediaRecipientsSchema.parse(value);
-    } catch (error) {
-      logRecipients('content-script', { kind, queryLength: query.length, queryPreview: query.slice(0, 40),
-        ...describeRecipientsError(error) });
-      logRecipientsHint();
-      throw error;
-    }
-  }
   private async request(message: unknown): Promise<unknown> {
     const reply = await chrome.runtime.sendMessage(message) as Reply;
-    if (!reply?.ok) throw new Error(reply?.error ?? 'CtrlEm is unavailable.');
+    if (!reply?.ok) {
+      if (isCtrlemApiErrorCode(reply?.code)) throw new CtrlemApiError(reply.code, reply.status);
+      throw new Error(reply?.error ?? 'CtrlEm is unavailable.');
+    }
     return reply.value;
   }
 }

@@ -20,6 +20,10 @@ function taskDetails(task: Pick<AutoTask, 'status' | 'reason' | 'failureCode' | 
   if (task.fileError) return task.fileError;
   if (task.preparation) return 'Preparing image for CtrlEm…';
   const cause = task.failureCode ? `${sendFailureMessages[task.failureCode]} ` : '';
+  if (task.status === 'paused' && task.reason === 'signIn') return `Paused · ${pauseReasons.signIn}`;
+  if (task.status === 'paused' && (task.failureCode === 'accessDenied' || task.failureCode === 'notFound')) {
+    return `Paused · ${sendFailureMessages[task.failureCode]}`;
+  }
   if (task.status === 'paused') return `Paused · ${cause}${task.reason === 'failed' && (task.retryCount ?? 0) > sendQueueLimits.maxRetries
     ? 'Retry limit reached. Resume to try again.' : pauseReasons[task.reason!]}`;
   if (task.status === 'stopping') return 'Stopping…';
@@ -174,8 +178,9 @@ export class AutoTaskPanel {
       attribute(row.status, 'title', connected ? taskDetails(task) || 'Time until next send' : 'Refresh to update');
       text(row.stop, task.manual ? 'Cancel' : 'Stop');
       flag(row.stop, 'disabled', !connected || pending.has(task.id) || pending.has('all') || task.status === 'stopping');
-      flag(row.resume, 'hidden', task.status !== 'paused' || task.reason === 'invalid' || !snapshot.readyReceivers.includes(task.receiver));
-      flag(row.open, 'hidden', task.status !== 'paused' || snapshot.readyReceivers.includes(task.receiver));
+      const pageReady = snapshot.readyReceivers.includes(task.receiver);
+      flag(row.resume, 'hidden', task.status !== 'paused' || task.reason === 'invalid' || (!pageReady && task.reason !== 'signIn'));
+      flag(row.open, 'hidden', task.status !== 'paused' || pageReady);
       flag(row.resume, 'disabled', !connected || pending.has(task.id));
       flag(row.open, 'disabled', !connected || pending.has(task.id));
       const position = entries.indexOf(task);

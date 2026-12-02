@@ -16,3 +16,14 @@ const mediaIntentSchema = z.object({ resource: mediaResourceSchema, action: medi
 export const mediaSendRequestSchema = mediaIntentSchema.extend({ type: z.literal('media-send:enqueue'),
   recipients: z.array(mediaRecipientSchema).min(1).refine(recipients => new Set(recipients.map(item => item.receiver)).size === recipients.length),
 }).strict();
+
+export const mediaSendResultSchema = z.object({
+  sent: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  groupRecipients: z.array(z.object({
+    receiver: z.string().startsWith('group:'), count: z.number().int().nonnegative(),
+  }).strict()).optional(),
+  skippedGroups: z.array(z.string().startsWith('group:')).optional(),
+  signInRequired: z.literal(true).optional(),
+}).strict();
+export type MediaSendResult = z.infer<typeof mediaSendResultSchema>;

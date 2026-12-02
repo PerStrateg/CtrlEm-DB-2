@@ -10,10 +10,7 @@ import { MediaPreferencesStore } from './media-preferences';
 import { MediaRecipientsPopover } from './media-recipients-popover';
 import { MediaSavePopover } from './media-save-popover';
 import { mediaActions } from '../domain/media-resource';
-import type { MediaRecipient } from '../domain/media-settings';
-import { mediaActionBlockedReason, videoOverlaySendRecipients } from '../domain/media-recipient-policy';
-import { touchRecentRecipients } from '../domain/media-composer';
-import { mediaSendIdentity, mediaSendFeedbackMs, type MediaSendFeedback } from '../domain/media-send-feedback';
+import { mediaSendIdentity, mediaSendFeedbackMs, mediaSendFeedback, type MediaSendFeedback } from '../domain/media-send-feedback';
 
 interface MountedMedia {
   key: string;
@@ -38,6 +35,7 @@ export class MediaController {
   private savePopover?: MediaSavePopover;
   private readonly feedback = new Map<string, { value: MediaSendFeedback; timer?: number }>();
   private disposed = false;
+  private toasts?: HTMLElement;
   private stopInfoTips?: () => void;
 
   constructor(private readonly document: Document, private readonly sender: MediaSendPort,
@@ -49,7 +47,7 @@ export class MediaController {
 
   start(): void {
     this.stopInfoTips = mountInfoTips(this.document);
-    void this.preferences.load().catch(() => { if (!this.disposed) this.toast('Couldn’t load recipients. Reload to retry.', true); });
+    void this.preferences.load().catch(() => this.toast('Couldn’t load recipients. Reload to retry.', 'error'));
     if (!this.attachments.appliesTo(this.document)) {
       this.document.addEventListener('pointerover', this.hoverMedia, true);
       this.document.addEventListener('focusin', this.hoverMedia, true);
@@ -134,8 +132,7 @@ export class MediaController {
       openSettings: anchor => this.openRecipients(anchor),
       openSave: (anchor, current) => this.openSave(anchor, resolveCurrent(current)),
     });
-    bar.applyRecipients(this.preferences.recipientNames,
-      this.recipientBlocks(this.preferences.current?.selectedRecipients ?? [], resource.kind));
+    bar.applyRecipients(this.preferences.recipientNames);
     this.reflectBarFeedback(bar, resource);
     return bar;
   }
@@ -162,37 +159,21 @@ export class MediaController {
     const targets = this.preferences.current?.selectedRecipients.map(recipient => ({ ...recipient }));
     if (this.disposed) return;
     if (!targets?.length) {
-      this.toast('Choose a CtrlEm recipient.', true);
+      this.toast('Choose a CtrlEm recipient.', 'error');
       return;
     }
-    const blocked = mediaActionBlockedReason(action, targets);
-    if (blocked) {
-      this.toast(blocked, true);
-      return;
-    }
-    const sendTargets = action === 'video-overlay' ? videoOverlaySendRecipients(targets) : targets;
-    const key = mediaSendIdentity(resource, action, sendTargets);
+    const key = mediaSendIdentity(resource, action, targets);
     if (this.feedback.get(key)?.value.status === 'sending') return;
     this.setFeedback(key, { status: 'sending', message: 'Sending…' });
     try {
       await this.preferences.flush();
       if (this.disposed) return;
-      const result = await this.sender.send(intent, sendTargets);
-      const message = result.failed ? `Sent ${result.sent}, failed ${result.failed}` : `Sent to ${result.sent}`;
-      this.setFeedback(key, { status: result.failed ? 'failed' : 'sent', message });
-      this.toast(message, result.failed > 0);
-      if (result.sent > 0) {
-        const current = this.preferences.current;
-        if (current) {
-          void this.preferences.commit({ ...current,
-            recentRecipients: touchRecentRecipients(current.recentRecipients ?? [], sendTargets) })
-            .catch(() => undefined);
-        }
-        this.settingsPopover?.refresh();
-      }
+      const result = mediaSendFeedback(await this.sender.send(intent, targets), targets);
+      this.setFeedback(key, result);
+      this.toast(result.message, result.status === 'failed' ? 'error' : result.status === 'sent' ? 'success' : 'info');
     } catch (error) {
       this.setFeedback(key, { status: 'failed', message: 'Couldn’t send. Retry.' });
-      this.toast(error instanceof Error ? error.message : 'Couldn’t send.', true);
+      this.toast(error instanceof Error ? error.message : 'Couldn’t send.', 'error');
     }
   }
 
@@ -210,8 +191,7 @@ export class MediaController {
   private reflectBarFeedback(bar: MediaActionBar, resource: MediaResource): void {
     const recipients = this.preferences.current?.selectedRecipients ?? [];
     for (const action of mediaActions(resource.kind)) {
-      const identityRecipients = action === 'video-overlay' ? videoOverlaySendRecipients(recipients) : recipients;
-      bar.setFeedback(action, this.feedback.get(mediaSendIdentity(resource, action, identityRecipients))?.value);
+      bar.setFeedback(action, this.feedback.get(mediaSendIdentity(resource, action, recipients))?.value);
     }
   }
 
@@ -222,23 +202,13 @@ export class MediaController {
 
   private reflectRecipients(): void {
     const names = this.preferences.recipientNames;
-    const recipients = this.preferences.current?.selectedRecipients ?? [];
     for (const entry of this.mounted.values()) {
-      entry.bar.applyRecipients(names, this.recipientBlocks(recipients, entry.bar.currentResource.kind));
+      entry.bar.applyRecipients(names);
     }
-    this.hover?.applyRecipients(names, this.recipientBlocks(recipients, this.hover.currentResource.kind));
+    this.hover?.applyRecipients(names);
     this.reflectFeedback();
     this.settingsPopover?.refresh();
     this.savePopover?.refresh();
-  }
-
-  private recipientBlocks(recipients: MediaRecipient[], kind: MediaResource['kind']): Partial<Record<MediaAction, string>> {
-    const blocked: Partial<Record<MediaAction, string>> = {};
-    for (const action of mediaActions(kind)) {
-      const reason = mediaActionBlockedReason(action, recipients);
-      if (reason) blocked[action] = reason;
-    }
-    return blocked;
   }
 
   private liveResource(root: HTMLElement, element: HTMLElement, fallback: MediaResource): MediaResource {
@@ -272,16 +242,27 @@ export class MediaController {
     entry.bar.remove();
   }
 
-  private toast(message: string, error = false): void {
+  private toast(message: string, type: 'info' | 'success' | 'error'): void {
     if (this.disposed) return;
+    if (!this.toasts) {
+      this.toasts = this.document.createElement('div');
+      this.toasts.className = 'ctrlem-toast-stack';
+      this.document.body.append(this.toasts);
+    }
+    const stack = this.toasts;
     const toast = this.document.createElement('div');
-    toast.className = `ctrlem-toast${error ? ' error' : ''}`;
+    toast.className = `ctrlem-toast ${type}`;
     toast.textContent = message;
     toast.setAttribute('role', 'status');
-    this.document.body.append(toast);
+    stack.append(toast);
     this.document.defaultView!.setTimeout(() => {
       toast.classList.add('closing');
-      this.document.defaultView!.setTimeout(() => toast.remove(), closeAnimationMs);
+      this.document.defaultView!.setTimeout(() => {
+        toast.remove();
+        if (!stack.childElementCount && this.toasts === stack) {
+          stack.remove(); this.toasts = undefined;
+        }
+      }, closeAnimationMs);
     }, toastDurationMs);
   }
 
@@ -289,6 +270,7 @@ export class MediaController {
     this.disposed = true;
     for (const entry of this.feedback.values()) this.document.defaultView!.clearTimeout(entry.timer);
     this.feedback.clear();
+    this.toasts?.remove(); this.toasts = undefined;
     this.preferences.dispose();
     this.stopInfoTips?.();
     this.observer?.disconnect();

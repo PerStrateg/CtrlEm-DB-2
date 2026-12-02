@@ -13,6 +13,7 @@ const iconPaths = {
   sending: 'M12 3a9 9 0 1 1-9 9',
   sent: 'm5 12 4 4L19 6',
   failed: 'M12 4v10 M12 19h.01',
+  empty: 'M5 12h14',
   save: 'M4 3h13l4 4v14H3V3h1Z M7 3v6h9V3 M7 21v-8h10v8',
   settings: 'm10 3-.6 2.3-2 .9-2.1-.7-2 3.5 1.6 1.6v2.8l-1.6 1.6 2 3.5 2.1-.7 2 .9.6 2.3h4l.6-2.3 2-.9 2.1.7 2-3.5-1.6-1.6v-2.8l1.6-1.6-2-3.5-2.1.7-2-.9L14 3Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M3 17l6-6 4 4 3-3 5 5 M17 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
@@ -37,7 +38,6 @@ export class MediaActionBar {
   private readonly save: HTMLButtonElement;
   private readonly settings: HTMLButtonElement;
   private names = '';
-  private readonly blocked = new Map<MediaAction, string>();
   private readonly feedback = new Map<MediaAction, MediaSendFeedback>();
 
   get currentResource(): MediaResource { return this.resource; }
@@ -54,7 +54,6 @@ export class MediaActionBar {
       const button = this.icon(`ctrlem-media-send ctrlem-media-send-${send.action}`, send.label, send.icon);
       button.addEventListener('click', event => {
         stop(event);
-        if (this.blocked.get(send.action)) return;
         if (button.getAttribute('aria-disabled') !== 'true') this.handlers.send(send.action, this.resource);
       });
       this.sendButtons.set(send.action, button);
@@ -73,17 +72,11 @@ export class MediaActionBar {
     if (!sameChildren(this.stack, stack)) this.stack.replaceChildren(...stack);
     const children = [...quickSends[resource.kind].map(send => this.sendButtons.get(send.action)!), this.stack];
     if (!sameChildren(this.element, children)) this.element.replaceChildren(...children);
-    this.applyRecipients(this.names, Object.fromEntries(this.blocked));
+    this.applyRecipients(this.names);
   }
 
-  /** Quick send stays hidden until common recipients exist; blocked actions show in red. */
-  applyRecipients(names: string, blocked: Readonly<Partial<Record<MediaAction, string>>> = {}): void {
+  applyRecipients(names: string): void {
     this.names = names;
-    this.blocked.clear();
-    for (const send of quickSends[this.resource.kind]) {
-      const reason = blocked[send.action];
-      if (reason) this.blocked.set(send.action, reason);
-    }
     for (const send of quickSends[this.resource.kind]) {
       const button = this.sendButtons.get(send.action)!;
       button.hidden = !names;
@@ -102,17 +95,6 @@ export class MediaActionBar {
   private renderFeedback(send: QuickSend, button: HTMLButtonElement): void {
     const value = this.feedback.get(send.action);
     const status = value?.status ?? 'idle';
-    const blocked = this.blocked.get(send.action);
-    if (blocked && status === 'idle') {
-      button.dataset.sendState = 'blocked';
-      button.setAttribute('aria-busy', 'false');
-      button.setAttribute('aria-disabled', 'true');
-      button.setAttribute('aria-label', blocked);
-      button.dataset.info = `${blocked}\n${this.names}`;
-      const path = button.querySelector('path')!;
-      if (path.getAttribute('d') !== iconPaths[send.icon]) path.setAttribute('d', iconPaths[send.icon]);
-      return;
-    }
     button.dataset.sendState = status;
     button.setAttribute('aria-busy', String(status === 'sending'));
     button.setAttribute('aria-disabled', String(status === 'sending'));

@@ -2,6 +2,7 @@ import { z } from '../../shared/validation';
 import { mediaRecipientSchema, type MediaRecipient } from './media-settings';
 
 export const recentRecipientLimit = 20;
+export const recipientQueryCharacters = 120;
 
 export const mediaComposerPreferencesSchema = z.object({
   selectedRecipients: z.array(mediaRecipientSchema),
@@ -15,7 +16,7 @@ export type MediaComposerPreferences = z.infer<typeof mediaComposerPreferencesSc
 export const defaultMediaComposerPreferences = (): MediaComposerPreferences => (
   { selectedRecipients: [], recentRecipients: [] });
 
-/** Newest sent recipients first, unique by receiver, capped. */
+/** Newest selected recipients first, unique by receiver, capped. */
 export function touchRecentRecipients(previous: readonly MediaRecipient[],
   added: readonly MediaRecipient[]): MediaRecipient[] {
   const seen = new Set<string>();
@@ -30,5 +31,5 @@ export function touchRecentRecipients(previous: readonly MediaRecipient[],
 }
 
 export const recipientSearchSchema = z.object({
-  kind: z.enum(['group', 'user']), query: z.string().max(120),
+  kind: z.enum(['group', 'user']), query: z.string().max(recipientQueryCharacters),
 }).strict();

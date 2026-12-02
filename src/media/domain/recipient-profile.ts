@@ -10,4 +10,4 @@ export function controlCodeFromQuery(query: string): string | null {
   try { code = fromLink ? decodeURIComponent(fromLink[1] ?? '') : trimmed; } catch { return null; }
   return recipientProfileLimits.codePattern.test(code) ? code : null;
 }
-export const profileUrl = (code: string): string => `https://ctrlem.com/u/${encodeURIComponent(code)}`;
+export const profilePath = (code: string): `/u/${string}` => `/u/${encodeURIComponent(code)}`;

@@ -6,6 +6,7 @@ import { AutoSendRepository } from '../storage/auto-send-store';
 import { LibraryRepository, WriteQueue } from '../storage/library-store';
 import type { AutoPageState, AutoRequest, AutoSnapshot } from '../shared/auto-send-protocol';
 import type { AutoSendMode } from '../model/auto-send';
+import type { MediaSendResult } from '../shared/media-send-protocol';
 import type { FilesSource } from './files-service';
 
 export interface AutoTransport {
@@ -18,6 +19,7 @@ export interface AutoTransport {
 }
 export interface DefaultImageSource { items(): Promise<{ id: string; value: string; label?: string }[]> }
 export class AutoSendError extends Error {}
+interface ManualSendRequest { receiver: string; request: Extract<AutoRequest, { type: 'auto:enqueue' }> }
 
 /** One serialized owner. Persist the execution token before any native side effect. */
 export class AutoSendService {
@@ -28,7 +30,7 @@ export class AutoSendService {
   private readonly filePreparations = new Map<string, { token: string; abort: AbortController }>();
   private fileUpload?: { id: string; itemId: string; abort: AbortController };
   private readyReceivers: string[] = [];
-  private readonly manualOutcomes = new Map<string, 'success' | 'failed'>();
+  private readonly manualOutcomes = new Map<string, AutoOutcome | undefined>();
   private readonly manualWaiters = new Set<() => void>();
   constructor(private readonly repository: AutoSendRepository, private readonly library: LibraryRepository,
     private readonly transport: AutoTransport, private readonly now = Date.now,
@@ -274,14 +276,14 @@ export class AutoSendService {
       await this.commit(state); return this.snapshot();
     });
   }
-  async enqueueBatch(requests: { receiver: string; request: Extract<AutoRequest, { type: 'auto:enqueue' }> }[]): Promise<{ sent: number; failed: number }> {
+  async enqueueBatch(requests: ManualSendRequest[]): Promise<MediaSendResult> {
     const { completion } = await this.queue.run(async () => {
       await this.load();
       if (this.fault) throw new AutoSendError('Couldn’t save task state. Retry the connection.');
       const state = structuredClone(this.state);
       for (const { receiver, request } of requests) this.acceptManual(state, receiver, request);
       await this.commit(state);
-      return { completion: this.waitManual(requests.map(({ request }) => request.id)) };
+      return { completion: this.waitManual(requests) };
     });
     return completion;
   }
@@ -295,18 +297,27 @@ export class AutoSendService {
       return this.snapshot();
     });
   }
-  private waitManual(ids: string[]): Promise<{ sent: number; failed: number }> {
-    for (const id of ids) this.manualOutcomes.set(id, 'failed');
+  private waitManual(requests: ManualSendRequest[]): Promise<MediaSendResult> {
+    for (const { request } of requests) this.manualOutcomes.set(request.id, undefined);
     return new Promise(resolve => {
       const inspect = () => {
-        const sends = new Map(this.state.sends.map(send => [send.id, send]));
-        const outcomes = ids.map(id => {
-          const send = sends.get(id);
-          return this.fault ? 'failed' : send && send.status !== 'paused' ? undefined : this.manualOutcomes.get(id);
-        });
-        if (outcomes.some(outcome => outcome === undefined)) return;
-        this.manualWaiters.delete(inspect); for (const id of ids) this.manualOutcomes.delete(id);
-        resolve({ sent: outcomes.filter(outcome => outcome === 'success').length, failed: outcomes.filter(outcome => outcome === 'failed').length });
+        const pending = new Set(this.state.sends.filter(send => send.status !== 'paused').map(send => send.id));
+        if (!this.fault && requests.some(({ request }) => pending.has(request.id))) return;
+        let sent = 0, signInRequired = false;
+        const groupRecipients: NonNullable<MediaSendResult['groupRecipients']> = [];
+        for (const { receiver, request } of requests) {
+          const outcome = this.fault ? undefined : this.manualOutcomes.get(request.id);
+          this.manualOutcomes.delete(request.id);
+          if (outcome?.status === 'success') {
+            sent++;
+            if (receiver.startsWith('group:') && outcome.recipientCount !== undefined) {
+              groupRecipients.push({ receiver, count: outcome.recipientCount });
+            }
+          } else if (outcome?.reason === 'signIn') signInRequired = true;
+        }
+        this.manualWaiters.delete(inspect);
+        resolve({ sent, failed: requests.length - sent,
+          ...(groupRecipients.length ? { groupRecipients } : {}), ...(signInRequired ? { signInRequired: true } : {}) });
       };
       this.manualWaiters.add(inspect); inspect();
     });
@@ -497,13 +508,14 @@ export class AutoSendService {
     const state = structuredClone(this.state), task = this.entries(state).find(task => task.execution?.token === token);
     if (!task) return;
     const now = this.now();
+    const sameAutoSelection = !manual(task) && task.execution?.selectionRevision === task.selectionRevision;
     const beforeClick = outcome.status === 'paused' && ['busy', 'unavailable', 'interrupted'].includes(outcome.reason);
     if (!beforeClick) this.cooldown(state, task, now);
     const remove = () => {
       if (manual(task)) state.sends = state.sends.filter(entry => entry !== task);
       else state.tasks = state.tasks.filter(entry => entry !== task);
     };
-    if (manual(task) && this.manualOutcomes.has(task.id) && (outcome.status === 'success' || outcome.reason === 'unknown')) this.manualOutcomes.set(task.id, outcome.status === 'success' ? 'success' : 'failed');
+    if (manual(task) && this.manualOutcomes.has(task.id)) this.manualOutcomes.set(task.id, outcome);
     if (task.status === 'stopping') remove();
     else if (task.execution?.sourceInvalidated) {
       if (outcome.status === 'paused' && outcome.reason === 'unknown') this.notice(state, task);
@@ -518,14 +530,18 @@ export class AutoSendService {
       const base = task.receiver.startsWith('group:') ? sendQueueLimits.groupMs : sendQueueLimits.userMs;
       const delay = outcome.reason === 'busy' ? sendQueueLimits.readinessPollMs :
         Math.max(outcome.retryAfterMs ?? 0, Math.min(sendQueueLimits.retryMaxMs, base * 2 ** Math.min(count - 1, 5)));
-      if (!manual(task) && outcome.reason === 'failed') task.retryExecution = task.execution;
+      if (sameAutoSelection && outcome.reason === 'failed') task.retryExecution = task.execution;
       task.status = outcome.reason === 'failed' && count > sendQueueLimits.maxRetries ? 'paused' : 'queued';
       task.reason = outcome.reason;
       if (outcome.reason === 'busy') task.readinessAt = now + delay;
       else task.dueAt = now + delay;
       delete task.execution;
       if (manual(task) && outcome.reason === 'failed') task.sequence = ++state.sequence;
-    } else { task.failureCode = outcome.failureCode; this.pause(task, outcome.reason); }
+    } else {
+      if (sameAutoSelection && outcome.reason === 'signIn') task.retryExecution = task.execution;
+      task.failureCode = outcome.failureCode;
+      this.pause(task, outcome.reason);
+    }
     if (this.fault) for (const candidate of this.entries(state)) this.pause(candidate, 'storage');
     await this.reconcileSources(state);
     await this.commit(state);

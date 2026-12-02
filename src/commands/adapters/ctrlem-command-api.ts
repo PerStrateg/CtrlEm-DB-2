@@ -1,5 +1,6 @@
 import type { AutoExecution, AutoOutcome, SendFailureCode } from '../../model/auto-send';
-import { reportTabDiagnostic } from '../../diagnostics/relay';
+import { reportCtrlemDiagnostic } from '../../diagnostics/relay';
+import { CtrlemApiError, ctrlemDiagnosticCode, ctrlemHttpCode, readCtrlemJson, requestCtrlem } from '../../shared/ctrlem-api';
 import { apiCommandKey, serializeApiCommand, type ApiCommandKey, type ApiCommand } from '../domain/api-command';
 import { commands } from '../../model/commands';
 import type { CommandApiPort } from '../ports/command-api-port';
@@ -11,9 +12,10 @@ export interface CommandApiDiagnostic {
   command: ApiCommandKey;
   durationMs?: number;
   status?: number;
-  code?: 'http' | 'network' | 'timeout' | 'validation' | 'invalid-response' | 'site-rejected';
+  code?: ReturnType<typeof ctrlemDiagnosticCode> | 'validation' | 'site-rejected';
   failureCode?: SendFailureCode;
   retryAfterMs?: number;
+  recipientCount?: number;
 }
 
 export type CommandApiReporter = (diagnostic: CommandApiDiagnostic) => void;
@@ -33,10 +35,6 @@ function retryAfter(response: Response, now: number): number | undefined {
   const milliseconds = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - now;
   return Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds : undefined;
 }
-
-const httpFailureCodes: Partial<Record<number, SendFailureCode>> = {
-  401: 'signIn', 403: 'accessDenied', 404: 'notFound', 429: 'rateLimit',
-};
 
 export class CtrlemCommandApiAdapter implements CommandApiPort {
   constructor(private readonly request: typeof fetch, private readonly report: CommandApiReporter,
@@ -59,40 +57,40 @@ export class CtrlemCommandApiAdapter implements CommandApiPort {
       const targetDevice = execution.parameters?.device?.toUpperCase() || undefined;
       const body = groupId ? { command: serialized.value, targetDevice } :
         { controlCode: execution.receiver.toUpperCase(), command: serialized.value, targetDevice };
-      const request = this.request;
-      const response = await request(groupId
-        ? `https://ctrlem.com/api/groups/${encodeURIComponent(groupId)}/command`
-        : 'https://ctrlem.com/api/command', {
-        method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', signal: controller.signal,
+      const response = await requestCtrlem(this.request, groupId
+        ? `/api/groups/${encodeURIComponent(groupId)}/command`
+        : '/api/command', {
+        method: 'POST', signal: controller.signal,
         headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
       const resultDetails = { requestId, receiverKind, command, status: response.status };
       if (response.ok) {
-        const result: unknown = !response.redirected && response.headers.get('content-type')?.includes('application/json')
-          ? await response.json().catch(error => {
-            if (!(error instanceof SyntaxError)) throw error;
-          }) : undefined;
+        const result = await readCtrlemJson(response, controller.signal);
         const details = { ...resultDetails, durationMs: this.now() - startedAt };
         if (!result || typeof result !== 'object' || !('success' in result) || typeof result.success !== 'boolean') {
           this.report({ event: 'failure', ...details, code: 'invalid-response' });
           return { status: 'paused', reason: 'unknown' };
         }
         if (result.success) {
-          this.report({ event: 'response', ...details });
-          return { status: 'success' };
+          const count = receiverKind === 'group' && 'sent' in result ? result.sent : undefined;
+          const recipientCount = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+          this.report({ event: 'response', ...details, recipientCount });
+          return recipientCount === undefined ? { status: 'success' } : { status: 'success', recipientCount };
         }
         this.report({ event: 'failure', ...details, code: 'site-rejected', failureCode: 'rejected' });
         return { status: 'paused', reason: 'invalid', failureCode: 'rejected' };
       }
       const retryAfterMs = retryAfter(response, this.now());
-      const failureCode = httpFailureCodes[response.status] ?? (response.status < 500 ? 'rejected' : undefined);
+      const code = ctrlemHttpCode(response.status);
+      const failureCode = code === 'unavailable' ? undefined : code;
       this.report({ event: 'failure', ...resultDetails, durationMs: this.now() - startedAt, code: 'http', failureCode, retryAfterMs });
       if (failureCode === 'rateLimit') return { status: 'paused', reason: 'failed', failureCode, retryAfterMs };
+      if (failureCode === 'signIn') return { status: 'paused', reason: 'signIn', failureCode };
       return failureCode ? { status: 'paused', reason: 'invalid', failureCode } : { status: 'paused', reason: 'unknown' };
     } catch (error) {
-      const timedOut = error instanceof Error && error.name === 'AbortError';
+      const failure = error instanceof CtrlemApiError ? error : new CtrlemApiError('network');
       this.report({ event: 'failure', requestId, receiverKind, command, durationMs: this.now() - startedAt,
-        code: timedOut ? 'timeout' : 'network' });
+        code: ctrlemDiagnosticCode(failure), status: failure.status });
       return { status: 'paused', reason: 'unknown' };
     } finally { clearTimeout(timeout); }
   }
@@ -111,9 +109,7 @@ export function reportCommandApi(diagnostic: CommandApiDiagnostic): void {
     requestId: diagnostic.requestId, receiverKind: diagnostic.receiverKind, command: diagnostic.command,
     outcome: diagnostic.event === 'start' ? 'start' as const : diagnostic.event === 'response' ? 'success' as const : 'failed' as const,
     durationMs: diagnostic.durationMs, status: diagnostic.status, code: diagnostic.code,
-    retryAfterMs: diagnostic.retryAfterMs, failureCode: diagnostic.failureCode,
+    retryAfterMs: diagnostic.retryAfterMs, failureCode: diagnostic.failureCode, count: diagnostic.recipientCount,
   };
-  void chrome.tabs.query({ url: ['https://ctrlem.com/u/*', 'https://ctrlem.com/groups/*'] }).then(tabs => {
-    for (const tab of tabs) if (tab.id !== undefined) reportTabDiagnostic(tab.id, 'command.api', details);
-  }).catch(() => console.warn('[CtrlEm DB][command-api]', { event: 'diagnostic-relay-failure' }));
+  reportCtrlemDiagnostic('command.api', details);
 }

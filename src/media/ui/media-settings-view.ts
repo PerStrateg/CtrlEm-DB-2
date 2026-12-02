@@ -2,6 +2,7 @@ import { mediaSettingsSchema, type MediaSettings } from '../domain/media-setting
 import type { MediaSettingsPort } from '../ports/media-settings-port';
 import type { MediaAccessPort } from '../ports/media-access-port';
 import { createInfoButton } from '../../ui/info-tip';
+import { ctrlemSignInMessage } from '../../shared/ctrlem-api';
 
 const mediaCopy = {
   enabled: 'Adds CtrlEm send controls to images and videos on sites you visit.',
@@ -35,7 +36,7 @@ export class MediaSettingsView {
     private readonly activeHost?: string, private readonly accessUi?: MediaAccessUi) {
     this.accessGranted = accessUi === undefined;
     this.element = document.createElement('section'); this.element.className = 'ctrlem-media-settings ctrlem-db-ui';
-    this.element.innerHTML = `<header><span class="ctrlem-brand">C</span><div><strong>Media</strong><small>CtrlEm</small></div></header>
+    this.element.innerHTML = `<header><span class="ctrlem-brand">C</span><div><strong>Media</strong><small data-sign-in></small></div></header>
       <p class="ctrlem-access-notice" data-access role="status" hidden></p>
       <button class="ctrlem-site-action" data-access-settings type="button" hidden>Open settings</button>
       <button class="ctrlem-site-action" data-refresh-tab type="button" hidden>Refresh current tab</button>
@@ -45,6 +46,7 @@ export class MediaSettingsView {
       <details><summary>Excluded sites <span data-count></span></summary><div class="ctrlem-excluded" data-excluded></div></details>
       <p class="ctrlem-settings-status" data-status role="status">Loading…</p>
       <button data-retry type="button" hidden>Retry</button>`;
+    this.element.querySelector('[data-sign-in]')!.textContent = ctrlemSignInMessage;
     this.enabled = this.element.querySelector('[data-enabled]')!;
     this.discordOnly = this.element.querySelector('[data-discord-only]')!;
     this.exclude = this.element.querySelector('[data-exclude]')!;
